@@ -56,6 +56,8 @@ and run the script again. Your settings and database are kept.
 
 Edit `/etc/ocpp-server.env` to change settings (at least set `MAX_AMPS` to what your
 charger and circuit are rated for), then run `sudo systemctl restart ocpp-server`.
+An empty value means the default. If a setting is invalid, the server logs every bad
+one and stops without restarting (see `journalctl -u ocpp-server`).
 
 Useful commands:
 
@@ -76,7 +78,11 @@ In the charger's installer app or web page, set:
 - **Charge point ID:** anything, e.g. `garage`. Many chargers append it to the URL
   themselves. If yours doesn't, use `ws://<pi-ip>:9000/garage`.
 - If you set `OCPP_CHARGER_PASSWORD`, enter the same password in the charger
-  (Basic auth / security profile 1).
+  (Basic auth / security profile 1). The username must be the charge point ID, as the
+  OCPP standard says. Most chargers send that by themselves.
+- Recommended: set a password. Without one, any device on your network can connect as
+  your charger. It can't push out a connected charger that is still responding, but it
+  can take the ID while the charger is offline.
 
 The charger should appear in the UI within a few seconds. If it doesn't, check
 `journalctl -u ocpp-server -f`.
@@ -120,6 +126,16 @@ Also check the charger's clock: `validTo` is an absolute time, and the server se
 charger's clock on every boot (BootNotification). A charger with a badly wrong clock
 would expire limits too early or too late.
 
+The Pi's clock matters too. A Raspberry Pi has no clock battery, so after a power cut
+it runs on a stale time until NTP syncs. Until then the server holds every limit back:
+the charger stays at full power and the UI shows the limit as "not applied yet". It is
+sent as soon as the clock is synchronized. If the Pi can't reach an NTP server, run
+one on your LAN, or set `REQUIRE_CLOCK_SYNC=0` if you're sure the clock is right.
+
+If renewing a limit fails, the server retries every 30 s. The Overnight safety panel
+shows the error, and once the lease on the charger has run out, the health check
+reports a failure.
+
 A session that's already running keeps going if the Pi crashes. The charger reports
 the meter data once the Pi is back.
 
@@ -140,25 +156,27 @@ pointing at the Pi's local IP.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `UI_USER` / `UI_PASSWORD` | `admin` / generated | Web UI login |
+| `UI_USER` / `UI_PASSWORD` | `admin` / generated | Web UI login. If the password is empty, one is generated once and saved in `ui_password` next to the database (never written to the log) |
 | `MIN_AMPS` / `MAX_AMPS` | 6 / 16 | Range of the limit slider (0 A = pause is always allowed) |
 | `OCPP_PORT` / `WEB_PORT` | 9000 / 8080 | Ports |
-| `DB_PATH` | `ocpp.db` | SQLite file |
-| `ALLOWED_CHARGERS` | empty (any) | Comma-separated charger ids to accept |
+| `DB_PATH` | `ocpp.db` (under systemd: `/var/lib/ocpp-server/ocpp.db`) | SQLite file |
+| `ALLOWED_CHARGERS` | empty (any, up to 10) | Comma-separated charger ids to accept |
 | `ALLOWED_TAGS` | empty (any) | Comma-separated RFID tags to accept |
 | `REMOTE_ID_TAG` | `webui` | idTag used for "Start charging" |
-| `OCPP_CHARGER_PASSWORD` | empty | Require Basic auth from the charger |
+| `OCPP_CHARGER_PASSWORD` | empty | Require Basic auth from the charger (username = charger id) |
 | `PROFILE_KIND` | `Relative` | Try `Absolute` if your charger rejects limits |
-| `REAPPLY_LIMIT` | 1 | Re-send the saved limit after the charger reboots |
+| `REAPPLY_LIMIT` | 1 | After the charger reboots: 1 = put the saved limit back, 0 = remove it |
+| `REQUIRE_CLOCK_SYNC` | 1 | Hold limits back until NTP has set the Pi's clock (see below) |
 | `HEARTBEAT_INTERVAL` | 60 | Seconds, sent to the charger on boot |
-| `LIMIT_LEASE_MINUTES` | 60 | Limits/pauses expire on the charger this long after the Pi stops renewing them (0 = never, not fail-safe) |
+| `LIMIT_LEASE_MINUTES` | 60 | Limits/pauses expire on the charger this long after the Pi stops renewing them (0 = never, not fail-safe). Renewed every quarter of this |
 | `HEALTHCHECK_URL` | empty | Uptime monitor ping URL (e.g. healthchecks.io) for phone alerts |
-| `HEALTHCHECK_INTERVAL` / `HEALTHCHECK_GRACE` | 60 / 300 | Ping every N s; report failure when no charger has been connected for N s |
+| `HEALTHCHECK_INTERVAL` / `HEALTHCHECK_GRACE` | 60 / 300 | Ping every N s; report a failure when a charger (any in `ALLOWED_CHARGERS`, or any that connected since the server started) has been offline for N s |
 
 ## How the current limit works
 
 "Apply limit" sends a `SetChargingProfile` with a `TxDefaultProfile` (profile id 1,
-stack level 0) on connector 0, falling back to connector 1 if the charger only accepts that. The
+stack level 0) on connector 0. If the charger refuses that, it sends the profile to each
+connector separately, so none is left unlimited. The
 limit is saved and re-sent when the charger reboots. "Remove limit" clears that profile,
 and the charger goes back to its own maximum. The charger never goes above its hardware
 setting, and the car never draws more than its onboard charger can handle.
@@ -179,11 +197,41 @@ All endpoints use the same Basic auth as the UI. POST bodies must be `applicatio
 | `POST /api/chargers/{id}/trigger` | `{"message": "MeterValues"}` |
 | `GET /api/chargers/{id}/config` | |
 | `POST /api/chargers/{id}/config` | `{"key": "...", "value": "..."}` |
+| `POST /api/chargers/{id}/safety-check` | `{}` (re-runs the overnight safety check) |
 | `GET /api/chargers/{id}/log` | |
 
 Example: `curl -u admin:PASSWORD -H 'Content-Type: application/json' -d '{"amps":10}' http://pi:8080/api/chargers/garage/limit`
 
 This lets you script things like solar-surplus charging from cron or Home Assistant.
+
+## Dependencies
+
+`requirements.in` lists the direct dependencies and the version ranges the code
+supports. `requirements.txt` is the lock file generated from it: every package,
+including indirect ones, pinned to an exact version with its hashes. The install
+script, CI and the setup above all install from it, so every machine gets the
+tested versions, and pip refuses any download whose hash doesn't match.
+
+To change a dependency, edit `requirements.in`. Then regenerate the lock file with
+[uv](https://docs.astral.sh/uv/), run the tests, and commit both files:
+
+```bash
+uv pip compile requirements.in --universal --python-version 3.11 --generate-hashes -o requirements.txt
+```
+
+To update everything to the newest versions within the ranges, add `--upgrade`. CI
+checks that the lock file matches `requirements.in`.
+
+On 32-bit Raspberry Pi OS, `propcache` has no prebuilt wheel. pip builds it from
+source, and it falls back to pure Python when there's no C compiler.
+
+## Tests
+
+The tests run the real server against the simulated charger:
+
+```bash
+venv/bin/python -m unittest discover -s tests -v
+```
 
 ## Limits
 

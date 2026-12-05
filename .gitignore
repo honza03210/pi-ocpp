@@ -4,4 +4,6 @@ venv/
 .venv/
 *.db
 *.db-journal
+*.db-wal
+*.db-shm
 .env

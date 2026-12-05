@@ -16,27 +16,32 @@ import logging
 import os
 import secrets
 import signal
+import math
 import socket
+import sys
 import time
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 import aiohttp
 from aiohttp import web
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
-from chargepoint import Charger, CommandError, spawn, utcnow
-from store import Store
+from chargepoint import Charger, CommandError, clock_synced, spawn, utcnow
+from store import AsyncStore, Store
 
 log = logging.getLogger("ocpp-server")
 STATIC = Path(__file__).parent / "static"
+MAX_CHARGERS = 10        # without ALLOWED_CHARGERS: most charger ids we keep track of
+TAKEOVER_PING_S = 5.0    # how long a connected charger gets to prove it's still there
+EX_CONFIG = 78           # exit code for a bad setting (systemd won't restart-loop on it)
 
 
-def _env_set(name: str) -> set[str]:
-    return {v.strip() for v in os.environ.get(name, "").split(",") if v.strip()}
+def _env_set(name: str, env) -> set[str]:
+    return {v.strip() for v in env.get(name, "").split(",") if v.strip()}
 
 
 @dataclass
@@ -59,36 +64,110 @@ class Config:
     profile_kind: str = "Relative"
     reapply_limit: bool = True
     limit_lease_minutes: int = 60       # 0 = limits never expire (not fail-safe)
+    require_clock_sync: bool = True     # hold limits back until NTP has set the clock
     healthcheck_url: str = ""           # e.g. https://hc-ping.com/<uuid>
     healthcheck_interval: int = 60
     healthcheck_grace: int = 300        # charger may be offline this long before we report failure
 
     @classmethod
-    def from_env(cls) -> "Config":
-        e = os.environ.get
-        return cls(
-            ocpp_host=e("OCPP_HOST", "0.0.0.0"),
-            ocpp_port=int(e("OCPP_PORT", "9000")),
-            web_host=e("WEB_HOST", "0.0.0.0"),
-            web_port=int(e("WEB_PORT", "8080")),
-            ui_user=e("UI_USER", "admin"),
-            ui_password=e("UI_PASSWORD", ""),
-            charger_password=e("OCPP_CHARGER_PASSWORD", ""),
-            db_path=e("DB_PATH", "ocpp.db"),
-            allowed_chargers=_env_set("ALLOWED_CHARGERS"),
-            allowed_tags=_env_set("ALLOWED_TAGS"),
-            remote_id_tag=e("REMOTE_ID_TAG", "webui"),
-            min_amps=float(e("MIN_AMPS", "6")),
-            max_amps=float(e("MAX_AMPS", "16")),
-            heartbeat_interval=int(e("HEARTBEAT_INTERVAL", "60")),
-            response_timeout=int(e("RESPONSE_TIMEOUT", "30")),
-            profile_kind=e("PROFILE_KIND", "Relative"),
-            reapply_limit=e("REAPPLY_LIMIT", "1") != "0",
-            limit_lease_minutes=int(e("LIMIT_LEASE_MINUTES", "60")),
-            healthcheck_url=e("HEALTHCHECK_URL", "").strip(),
-            healthcheck_interval=int(e("HEALTHCHECK_INTERVAL", "60")),
-            healthcheck_grace=int(e("HEALTHCHECK_GRACE", "300")),
+    def from_env(cls, env=None) -> "Config":
+        """Read and check the settings. Raises ConfigError listing every bad one.
+        An empty value (e.g. `MIN_AMPS=`) means the default."""
+        env = os.environ if env is None else env
+        errors: list[str] = []
+
+        def text(name, default):
+            value = env.get(name, "").strip()
+            return value or default
+
+        def number(name, default, kind=int, low=None, high=None):
+            raw = text(name, None)
+            if raw is None:
+                return default
+            try:
+                value = kind(raw)
+            except ValueError:
+                errors.append(f"{name}={raw!r} is not a {'whole ' if kind is int else ''}number")
+                return default
+            if not math.isfinite(value) or (low is not None and value < low) \
+                    or (high is not None and value > high):
+                errors.append(f"{name}={raw!r} must be between {low:g} and {high:g}"
+                              if high is not None else f"{name}={raw!r} must be at least {low:g}")
+                return default
+            return value
+
+        def flag(name, default):
+            raw = text(name, None)
+            if raw is None:
+                return default
+            if raw.lower() in ("1", "true", "yes", "on"):
+                return True
+            if raw.lower() in ("0", "false", "no", "off"):
+                return False
+            errors.append(f"{name}={raw!r} must be 1 or 0")
+            return default
+
+        kind = text("PROFILE_KIND", "Relative").capitalize()
+        if kind not in ("Relative", "Absolute"):
+            errors.append(f"PROFILE_KIND={env.get('PROFILE_KIND')!r} must be Relative or Absolute")
+            kind = "Relative"
+        state_dir = env.get("STATE_DIRECTORY", "").split(":")[0]   # set by systemd's StateDirectory=
+        cfg = cls(
+            ocpp_host=text("OCPP_HOST", "0.0.0.0"),
+            ocpp_port=number("OCPP_PORT", 9000, low=1, high=65535),
+            web_host=text("WEB_HOST", "0.0.0.0"),
+            web_port=number("WEB_PORT", 8080, low=1, high=65535),
+            ui_user=text("UI_USER", "admin"),
+            ui_password=env.get("UI_PASSWORD", ""),
+            charger_password=env.get("OCPP_CHARGER_PASSWORD", ""),
+            db_path=text("DB_PATH", os.path.join(state_dir, "ocpp.db") if state_dir else "ocpp.db"),
+            allowed_chargers=_env_set("ALLOWED_CHARGERS", env),
+            allowed_tags=_env_set("ALLOWED_TAGS", env),
+            remote_id_tag=text("REMOTE_ID_TAG", "webui"),
+            min_amps=number("MIN_AMPS", 6.0, float, low=1, high=80),
+            max_amps=number("MAX_AMPS", 16.0, float, low=1, high=80),
+            heartbeat_interval=number("HEARTBEAT_INTERVAL", 60, low=10, high=86400),
+            response_timeout=number("RESPONSE_TIMEOUT", 30, low=1, high=300),
+            profile_kind=kind,
+            reapply_limit=flag("REAPPLY_LIMIT", True),
+            limit_lease_minutes=number("LIMIT_LEASE_MINUTES", 60, low=0, high=7 * 24 * 60),
+            require_clock_sync=flag("REQUIRE_CLOCK_SYNC", True),
+            healthcheck_url=text("HEALTHCHECK_URL", ""),
+            healthcheck_interval=number("HEALTHCHECK_INTERVAL", 60, low=10, high=3600),
+            healthcheck_grace=number("HEALTHCHECK_GRACE", 300, low=0, high=86400),
         )
+        if cfg.min_amps > cfg.max_amps:
+            errors.append(f"MIN_AMPS ({cfg.min_amps:g}) is above MAX_AMPS ({cfg.max_amps:g})")
+        if cfg.healthcheck_url and urlsplit(cfg.healthcheck_url).scheme not in ("http", "https"):
+            errors.append(f"HEALTHCHECK_URL={cfg.healthcheck_url!r} must start with http:// or https://")
+        level = text("LOG_LEVEL", "INFO").upper()
+        if not isinstance(logging.getLevelName(level), int):
+            errors.append(f"LOG_LEVEL={env.get('LOG_LEVEL')!r} must be DEBUG, INFO, WARNING or ERROR")
+        if errors:
+            raise ConfigError(errors)
+        return cfg
+
+
+class ConfigError(ValueError):
+    def __init__(self, errors: list[str]):
+        super().__init__("; ".join(errors))
+        self.errors = errors
+
+
+def ensure_ui_password(db_path: str) -> tuple[str, Path, bool]:
+    """UI_PASSWORD not set: use the one saved next to the database, or make one and
+    save it there (readable only by this user). Returns (password, file, created).
+    The password itself never goes into the log, which systemd keeps."""
+    path = Path(db_path).resolve().parent / "ui_password"
+    try:
+        return path.read_text().strip(), path, False
+    except FileNotFoundError:
+        pass
+    password = secrets.token_urlsafe(12)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(password + "\n")
+    return password, path, True
 
 
 def sd_notify(message: str) -> None:
@@ -124,47 +203,86 @@ def charger_id_from_path(path: str) -> str:
     return unquote(path.split("?", 1)[0].rstrip("/").rsplit("/", 1)[-1])
 
 
+def fail_url(url: str) -> str:
+    """healthchecks.io-style failure URL: /fail appended to the path, query kept."""
+    parts = urlsplit(url)
+    return urlunsplit(parts._replace(path=parts.path.rstrip("/") + "/fail"))
+
+
+def _host(address) -> str | None:
+    return address[0] if isinstance(address, (tuple, list)) and address else None
+
+
 class CentralSystem:
-    def __init__(self, cfg: Config, store: Store):
+    def __init__(self, cfg: Config, store: AsyncStore):
         self.cfg = cfg
         self.store = store
         self.chargers: dict[str, Charger] = {}
         self.health: dict = {"configured": bool(cfg.healthcheck_url)}
-        self._charger_seen = time.monotonic()
+        self._started = time.monotonic()
 
     async def health_loop(self) -> None:
         """Ping an uptime monitor (e.g. healthchecks.io) so your phone gets an alert
         when the Pi dies: the monitor notices the pings stopped. If the Pi is fine
-        but no charger has been connected for a while, report a failure instead."""
+        but something else is wrong (see health_problem), report a failure instead."""
         url = self.cfg.healthcheck_url
         if not url:
             return
         timeout = aiohttp.ClientTimeout(total=20)
         async with aiohttp.ClientSession(timeout=timeout) as session:
             while True:
-                online = any(c.online for c in self.chargers.values())
-                if online:
-                    self._charger_seen = time.monotonic()
-                healthy = online or time.monotonic() - self._charger_seen < self.cfg.healthcheck_grace
-                target = url if healthy else url.rstrip("/") + "/fail"
+                problem = self.health_problem()
+                target = url if problem is None else fail_url(url)
                 try:
                     async with session.get(target) as r:
                         ok = r.status < 400
                     self.health = {"configured": True, "last_ping": utcnow(), "ok": ok,
-                                   "reported": "ok" if healthy else "charger offline"}
+                                   "reported": problem or "ok"}
                 except Exception as e:  # network down etc.; try again next round
                     self.health = {"configured": True, "last_ping": utcnow(), "ok": False,
                                    "error": str(e) or type(e).__name__}
                 await asyncio.sleep(self.cfg.healthcheck_interval)
 
+    def health_problem(self) -> str | None:
+        """What to report to the uptime monitor: None = all fine.
+
+        Every charger we expect (ALLOWED_CHARGERS, plus any that connected since
+        the server started) must be online, or offline for less than the grace time."""
+        now = time.monotonic()
+        grace = self.cfg.healthcheck_grace
+        expected = self.cfg.allowed_chargers | set(self.chargers)
+        if not expected:
+            return "no charger has connected" if now - self._started >= grace else None
+        offline = []
+        for cid in sorted(expected):
+            c = self.chargers.get(cid)
+            if c is not None and c.online:
+                continue
+            since = c.offline_since if c is not None and c.offline_since is not None else self._started
+            if now - since >= grace:
+                offline.append(cid)
+        if offline:
+            return "charger offline: " + ", ".join(offline)
+        lapsed = [c.id for c in self.chargers.values() if c.online and c.limit_lapsed]
+        if lapsed:
+            return "limit expired on " + ", ".join(lapsed) + " (renewal failing)"
+        return None
+
     # Called by websockets before the handshake completes.
     def process_request(self, connection, request):
         if not self.cfg.charger_password:
             return None
+        cid = charger_id_from_path(request.path)
         creds = parse_basic(request.headers.get("Authorization"))
         if creds is None or not same(creds[1], self.cfg.charger_password):
             log.warning("rejected charger %r from %s: bad or missing password",
-                        charger_id_from_path(request.path), connection.remote_address)
+                        cid, connection.remote_address)
+            return connection.respond(HTTPStatus.UNAUTHORIZED, "Unauthorized\n")
+        # OCPP security profile 1: the username is the charge point's identity.
+        # Otherwise one charger's password would let it connect as any other.
+        if creds[0] != cid:
+            log.warning("rejected charger %r from %s: logged in as %r, not as its own id",
+                        cid, connection.remote_address, creds[0])
             return connection.respond(HTTPStatus.UNAUTHORIZED, "Unauthorized\n")
         return None
 
@@ -173,29 +291,61 @@ class CentralSystem:
         # Lenient: accept chargers that forget to offer "ocpp1.6".
         return "ocpp1.6" if "ocpp1.6" in subprotocols else None
 
+    async def _still_alive(self, cp: Charger) -> bool:
+        try:
+            pong = await cp._connection.ping()
+            await asyncio.wait_for(pong, TAKEOVER_PING_S)
+            return True
+        except Exception:
+            return False
+
     async def handle_charger(self, connection):
         cid = charger_id_from_path(connection.request.path)
+        addr = connection.remote_address
         if not cid:
             await connection.close(1008, "missing charger id in URL")
             return
         if self.cfg.allowed_chargers and cid not in self.cfg.allowed_chargers:
-            log.warning("rejected unknown charger %r from %s", cid, connection.remote_address)
+            log.warning("rejected unknown charger %r from %s", cid, addr)
             await connection.close(1008, "unknown charger")
+            return
+        if not self.cfg.allowed_chargers and cid not in self.chargers \
+                and len(self.chargers) >= MAX_CHARGERS:
+            log.warning("rejected charger %r from %s: already tracking %d chargers "
+                        "(set ALLOWED_CHARGERS)", cid, addr, MAX_CHARGERS)
+            await connection.close(1008, "too many chargers")
             return
         if connection.subprotocol != "ocpp1.6":
             log.warning("%s did not negotiate ocpp1.6; continuing anyway", cid)
 
         old = self.chargers.get(cid)
+        if old is not None and old.online and _host(old._connection.remote_address) != _host(addr):
+            # Someone else claims to be a charger that is connected. A charger
+            # replacing its own dead socket would come from the same address, or
+            # its old socket wouldn't answer a ping any more.
+            if await self._still_alive(old):
+                log.warning("rejected a second connection as %r from %s: the charger is "
+                            "connected and responding from %s", cid, addr, old._connection.remote_address)
+                old._log("--", f"refused a second connection as this charger from {addr}")
+                await connection.close(1008, "charger id already connected")
+                return
+            log.warning("%s: now connecting from %s; the old connection from %s is dead",
+                        cid, addr, old._connection.remote_address)
+
         cp = Charger(cid, connection, self.cfg, self.store)
+        await cp.load()
         if old is not None:
             # Charger reconnected: carry over what we knew, drop the stale socket.
             cp.info, cp.meter, cp.connectors = old.info, old.meter, old.connectors
+            cp.num_connectors, cp.safety = old.num_connectors, old.safety
+            # The profile on the charger is the one the old connection sent.
+            cp.limit_a, cp.limit_expires, cp.lease_error = old.limit_a, old.limit_expires, old.lease_error
             cp.events.extend(old.events)
             if old.online:
                 old.online = False
                 spawn(old._connection.close())
         self.chargers[cid] = cp
-        log.info("charger %s connected from %s", cid, connection.remote_address)
+        log.info("charger %s connected from %s", cid, addr)
         spawn(cp.on_connected())
         try:
             await cp.start()
@@ -203,7 +353,11 @@ class CentralSystem:
             pass
         finally:
             cp.online = False
+            cp.offline_since = time.monotonic()
             log.info("charger %s disconnected", cid)
+            if old is None and cp.messages == 0 and self.chargers.get(cid) is cp:
+                # Never said a word: a port scan or a misconfigured device, not a charger.
+                del self.chargers[cid]
 
 
 def build_web_app(cs: CentralSystem) -> web.Application:
@@ -227,9 +381,11 @@ def build_web_app(cs: CentralSystem) -> web.Application:
     async def state(request):
         return web.json_response({
             "chargers": [c.to_dict() for c in sorted(cs.chargers.values(), key=lambda c: c.id)],
-            "sessions": cs.store.recent_sessions(20),
+            "sessions": await cs.store.recent_sessions(20),
             "limits": {"min_amps": cfg.min_amps, "max_amps": cfg.max_amps},
-            "failsafe": {"lease_minutes": cfg.limit_lease_minutes, "health": cs.health},
+            "failsafe": {"lease_minutes": cfg.limit_lease_minutes, "health": cs.health,
+                         "charger_auth": bool(cfg.charger_password),
+                         "clock_synced": clock_synced() if cfg.require_clock_sync else None},
             "server_time": utcnow(),
         })
 
@@ -286,14 +442,25 @@ def build_web_app(cs: CentralSystem) -> web.Application:
 
 
 async def main() -> None:
-    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
-                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    cfg = Config.from_env()
+    logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    try:
+        cfg = Config.from_env()
+    except ConfigError as e:
+        for err in e.errors:
+            log.critical("bad setting: %s", err)
+        log.critical("fix /etc/ocpp-server.env (or the environment) and restart")
+        sys.exit(EX_CONFIG)
+    logging.getLogger().setLevel(os.environ.get("LOG_LEVEL", "INFO").strip().upper() or "INFO")
     if not cfg.ui_password:
-        cfg.ui_password = secrets.token_urlsafe(9)
-        log.warning("UI_PASSWORD not set; generated one for this run: user=%s password=%s",
-                    cfg.ui_user, cfg.ui_password)
-    cs = CentralSystem(cfg, Store(cfg.db_path))
+        cfg.ui_password, pw_file, created = ensure_ui_password(cfg.db_path)
+        log.warning("UI_PASSWORD not set; %s the web UI password in %s (user %s)",
+                    "generated and saved" if created else "using", pw_file, cfg.ui_user)
+        if sys.stderr.isatty():   # a terminal, not the journal: fine to show it
+            print(f"Web UI login: {cfg.ui_user} / {cfg.ui_password}", file=sys.stderr)
+    store = AsyncStore(Store(cfg.db_path))
+    cs = CentralSystem(cfg, store)
+    if not cfg.charger_password:
+        log.warning("OCPP_CHARGER_PASSWORD not set: any device on the network can connect as a charger")
 
     ocpp_server = await serve(cs.handle_charger, cfg.ocpp_host, cfg.ocpp_port,
                               select_subprotocol=cs.select_subprotocol,
@@ -333,6 +500,7 @@ async def main() -> None:
         ocpp_server.close()
         await ocpp_server.wait_closed()
         await runner.cleanup()
+        store.close()
 
 
 if __name__ == "__main__":

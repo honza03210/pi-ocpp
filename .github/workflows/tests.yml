@@ -1,0 +1,37 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.11 = Raspberry Pi OS Bookworm; 3.13 = Trixie
+        python-version: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - run: pip install --require-hashes -r requirements.txt
+      - run: python -m unittest discover -s tests -v
+
+  lock:
+    # requirements.txt must be what requirements.in resolves to.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install uv==0.13.13
+      - run: >-
+          uv pip compile requirements.in --universal --python-version 3.11
+          --generate-hashes -o requirements.txt -q
+      - run: git diff --exit-code requirements.txt

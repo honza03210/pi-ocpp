@@ -26,8 +26,9 @@ install -m 644 "$SRC"/static/index.html "$DEST"/static/
 
 echo "==> Creating Python environment"
 [ -d "$DEST/venv" ] || python3 -m venv "$DEST/venv"
-"$DEST/venv/bin/pip" install -q --upgrade pip
-"$DEST/venv/bin/pip" install -q -r "$DEST/requirements.txt"
+# requirements.txt pins every package and its hashes: the Pi gets exactly the
+# versions that were tested, and pip refuses any file that doesn't match.
+"$DEST/venv/bin/pip" install -q --require-hashes -r "$DEST/requirements.txt"
 
 if [ ! -f /etc/ocpp-server.env ]; then
   echo "==> Creating /etc/ocpp-server.env"

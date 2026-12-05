@@ -131,7 +131,7 @@ const OFFLINE_KEYS = ["LocalAuthorizeOffline", "AllowOfflineTxForUnknownId", "Lo
                       "MeterValueSampleInterval", "MeterValuesSampledData"];
 let state = null;
 let logFor = null;           // charger id shown in the log dialog
-const draftLimit = {};       // charger id -> slider value the user picked
+const draftLimit = {};       // charger id -> {value: slider value the user picked, base: limit_a it was picked against}
 
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmtKW = w => w == null ? "–" : (w / 1000).toFixed(w >= 10000 ? 1 : 2) + " kW";
@@ -189,6 +189,14 @@ function renderSafety(c, fs) {
   else rows.push(["warn", "Couldn't tell whether it starts charging on plug-in without the Pi. Look for a free-charging / autostart mode in the charger's app, then test it (see README)."]);
   if (s && s.offline_rfid != null)
     rows.push(s.offline_rfid ? ["ok", "RFID card works while the Pi is down"] : ["warn", "RFID card may not work while the Pi is down"]);
+  if (c.limit_state === "lapsed")
+    rows.push(["bad", `The ${c.limit_a} A limit expired on the charger at ${fmtClock(c.limit_expires)}: it's charging at full power. Renewal fails: ${esc(c.lease_error || "unknown error")}`]);
+  else if (c.limit_a != null && c.lease_error)
+    rows.push(["warn", `Couldn't renew the ${c.limit_a} A limit (retrying): ${esc(c.lease_error)}`]);
+  if (fs.clock_synced === false)
+    rows.push(["bad", "The Pi's clock isn't synchronized (NTP), so limits are held back until it is"]);
+  if (!fs.charger_auth)
+    rows.push(["warn", "Any device on your network can connect as this charger (set OCPP_CHARGER_PASSWORD)"]);
   if (fs.lease_minutes > 0)
     rows.push(["ok", `Limits and pauses expire ${fs.lease_minutes} min after the Pi stops${c.limit_expires ? ` <span class="muted">(current one: ${fmtClock(c.limit_expires)} unless renewed)</span>` : ""}`]);
   else rows.push(["bad", "Limits never expire: a pause stays on if the Pi dies (LIMIT_LEASE_MINUTES=0)"]);
@@ -214,7 +222,9 @@ function renderSafety(c, fs) {
 function renderCharger(c, limits) {
   const online = c.online;
   const name = c.info.vendor ? `${esc(c.info.vendor)} ${esc(c.info.model)}` : "";
-  const draft = draftLimit[c.id] ?? c.limit_a ?? limits.max_amps;
+  // A picked-but-not-applied value is dropped once the limit changes (here or elsewhere).
+  if (draftLimit[c.id] && draftLimit[c.id].base !== c.limit_a) delete draftLimit[c.id];
+  const draft = draftLimit[c.id]?.value ?? c.limit_a ?? limits.max_amps;
   const sliderVal = Math.min(Math.max(draft || limits.min_amps, limits.min_amps), limits.max_amps);
   const conns = c.connectors.map(k => {
     const m = k.meter || {}, s = k.session;
@@ -253,7 +263,9 @@ function renderCharger(c, limits) {
     <div class="limit">
       <div class="row between">
         <span>Current limit</span>
-        <span class="muted">active: <b>${c.limit_a == null ? "none (charger max)" : c.limit_a === 0 ? "0 A (paused)" : c.limit_a + " A"}</b></span>
+        <span class="muted">active: <b>${c.limit_a == null ? "none (charger max)" : c.limit_a === 0 ? "0 A (paused)" : c.limit_a + " A"}</b>${
+          {lapsed: ` <span style="color:var(--bad)">expired, charger at full power</span>`,
+           pending: ` <span style="color:var(--warn)">not applied yet</span>`}[c.limit_state] || ""}</span>
       </div>
       <div class="row" style="margin-top:8px">
         <input type="range" min="${limits.min_amps}" max="${limits.max_amps}" step="1" value="${sliderVal}" data-slider="${esc(c.id)}" ${online ? "" : "disabled"}>
@@ -323,13 +335,16 @@ async function poll() {
 }
 
 // ---- actions ----------------------------------------------------------------
+// Returns true if the command succeeded.
 async function run(btn, label, path, body) {
   btn.disabled = true; btn.dataset.busy = "1";
   try {
     const r = await api(path, body);
     toast(`${label}: ${r.result}`);
+    return true;
   } catch (e) {
     toast(`${label} failed: ${e.message}`, true);
+    return false;
   } finally {
     delete btn.dataset.busy; btn.disabled = false;
     poll();
@@ -339,7 +354,8 @@ async function run(btn, label, path, body) {
 document.getElementById("chargers").addEventListener("input", e => {
   const id = e.target.dataset.slider;
   if (id == null) return;
-  draftLimit[id] = +e.target.value;
+  const base = state?.chargers.find(c => c.id === id)?.limit_a ?? null;
+  draftLimit[id] = {value: +e.target.value, base};
   e.target.parentElement.querySelector(".amps").textContent = e.target.value + " A";
 });
 document.getElementById("chargers").addEventListener("change", e => {
@@ -364,10 +380,11 @@ document.getElementById("chargers").addEventListener("click", e => {
     case "stop": return run(btn, "Stop", base + "/stop", {connector_id});
     case "limit": {
       const amps = +btn.closest("section").querySelector("input[type=range]").value;
-      return run(btn, `Limit ${amps} A`, base + "/limit", {amps});
+      return run(btn, `Limit ${amps} A`, base + "/limit", {amps}).then(ok => ok && delete draftLimit[cid]);
     }
-    case "pause": return run(btn, "Pause", base + "/limit", {amps: 0});
-    case "clear-limit": delete draftLimit[cid]; return run(btn, "Remove limit", base + "/clear-limit", {});
+    case "pause": return run(btn, "Pause", base + "/limit", {amps: 0}).then(ok => ok && delete draftLimit[cid]);
+    case "clear-limit":
+      return run(btn, "Remove limit", base + "/clear-limit", {}).then(ok => ok && delete draftLimit[cid]);
     case "enable": return run(btn, "Enable", base + "/availability", {operative: true});
     case "disable":
       if (!confirm("Disable the charger? It will refuse to charge until enabled again.")) return;
@@ -385,8 +402,9 @@ document.getElementById("chargers").addEventListener("click", e => {
     case "fix": {
       const {key, value} = btn.dataset;
       if (!confirm(`Set ${key} = ${value} on the charger?`)) return;
+      // Re-check only if the charger took the change; a failure was already shown.
       return run(btn, `${key} = ${value}`, base + "/config", {key, value})
-        .then(() => api(base + "/safety-check", {})).then(poll).catch(() => {});
+        .then(ok => ok && api(base + "/safety-check", {}).then(poll)).catch(() => {});
     }
     case "config": return openConfig(cid);
     case "log": logFor = cid; document.getElementById("log-dlg").showModal(); return loadLog();
@@ -410,7 +428,7 @@ async function openConfig(cid) {
 }
 function renderConfig() {
   const f = document.getElementById("cfg-filter").value.toLowerCase();
-  const keys = cfgKeys.filter(k => k.key.toLowerCase().includes(f));
+  const keys = cfgKeys.filter(k => String(k.key ?? "").toLowerCase().includes(f));
   document.getElementById("cfg-body").innerHTML = `<table><thead><tr><th>Key</th><th style="width:45%">Value</th><th></th></tr></thead><tbody>
     ${keys.map(k => `<tr class="${OFFLINE_KEYS.includes(k.key) ? "hl" : ""}">
       <td>${esc(k.key)}${k.readonly ? ' <span class="muted">(read-only)</span>' : ""}</td>
@@ -434,7 +452,7 @@ async function loadLog() {
     const pre = document.getElementById("log-body");
     const atBottom = pre.parentElement.scrollTop + pre.parentElement.clientHeight >= pre.parentElement.scrollHeight - 20;
     pre.innerHTML = r.result.map(ev =>
-      `<span class="${ev.dir}">${new Date(ev.ts).toLocaleTimeString()} ${ev.dir === "tx" ? "→" : "←"} ${esc(ev.msg)}</span>`).join("\n") || "No traffic yet.";
+      `<span class="${ev.dir}">${new Date(ev.ts).toLocaleTimeString()} ${{tx: "→", rx: "←"}[ev.dir] || "•"} ${esc(ev.msg)}</span>`).join("\n") || "No traffic yet.";
     if (atBottom) pre.parentElement.scrollTop = pre.parentElement.scrollHeight;
   } catch (e) {
     document.getElementById("log-body").textContent = "Could not load log: " + e.message;
