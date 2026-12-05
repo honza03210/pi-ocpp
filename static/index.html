@@ -188,7 +188,18 @@ function renderSafety(c, fs) {
   else if (s.autostart === "no") rows.push(["bad", `Won't start charging on plug-in without the Pi <span class="muted">(${esc(s.autostart_key)})</span>`]);
   else rows.push(["warn", "Couldn't tell whether it starts charging on plug-in without the Pi. Look for a free-charging / autostart mode in the charger's app, then test it (see README)."]);
   if (s && s.offline_rfid != null)
-    rows.push(s.offline_rfid ? ["ok", "RFID card works while the Pi is down"] : ["warn", "RFID card may not work while the Pi is down"]);
+    rows.push({any: ["ok", "Any RFID card works while the Pi is down"],
+               cached: ["warn", "Only RFID cards the charger has seen recently work while the Pi is down"],
+               none: ["warn", "RFID cards won't work while the Pi is down"]}[s.offline_rfid] ||
+              ["warn", "RFID cards may not work while the Pi is down"]);
+  if (c.disabled)
+    rows.push(["bad", "The charger is disabled. That isn't covered by the failsafe: if the Pi dies now, it stays disabled and won't charge. Use Pause instead, or enable it under More."]);
+  if (c.clock_skew != null && Math.abs(c.clock_skew) > 120) {
+    const min = Math.round(Math.abs(c.clock_skew) / 60);
+    rows.push(["warn", c.clock_skew > 0
+      ? `The charger's clock is ${min} min ahead, so limits expire up to ${min} min early. The server sets it at most once an hour; if this stays, turn on NTP in the charger.`
+      : `The charger's clock is ${min} min behind, so limits last up to ${min} min longer if the Pi dies. The server sets it at most once an hour; if this stays, turn on NTP in the charger.`]);
+  }
   if (c.limit_state === "lapsed")
     rows.push(["bad", `The ${c.limit_a} A limit expired on the charger at ${fmtClock(c.limit_expires)}: it's charging at full power. Renewal fails: ${esc(c.lease_error || "unknown error")}`]);
   else if (c.limit_a != null && c.lease_error)
@@ -257,7 +268,7 @@ function renderCharger(c, limits) {
         <div class="muted">last seen ${fmtTime(c.last_seen)}</div>
       </div>
     </div>
-    ${c.charger_status === "Unavailable" ? `<p class="muted" style="color:var(--warn)">Charger is disabled (Unavailable).</p>` : ""}
+    ${c.disabled ? `<p class="muted" style="color:var(--bad)">Charger is disabled (Unavailable). It won't charge, even if the Pi dies.</p>` : ""}
     ${renderSafety(c, state.failsafe)}
     ${conns}
     <div class="limit">
@@ -387,7 +398,7 @@ document.getElementById("chargers").addEventListener("click", e => {
       return run(btn, "Remove limit", base + "/clear-limit", {}).then(ok => ok && delete draftLimit[cid]);
     case "enable": return run(btn, "Enable", base + "/availability", {operative: true});
     case "disable":
-      if (!confirm("Disable the charger? It will refuse to charge until enabled again.")) return;
+      if (!confirm("Disable the charger?\n\nIt won't charge until it's enabled again, and the overnight failsafe doesn't cover this: if the Pi dies, it stays disabled.\n\nTo stop charging for a while, use Pause (0 A) instead: a pause expires if the Pi dies.")) return;
       return run(btn, "Disable", base + "/availability", {operative: false});
     case "refresh":
       run(btn, "Status", base + "/trigger", {message: "StatusNotification"});

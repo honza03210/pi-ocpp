@@ -5,11 +5,13 @@ import asyncio
 import ctypes
 import ctypes.util
 import logging
+import os
 import sqlite3
 import sys
 import time
 from collections import deque
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from ocpp.exceptions import OCPPError
 from ocpp.routing import on
@@ -28,8 +30,19 @@ NO_POWER = {"Available", "Preparing", "SuspendedEV", "SuspendedEVSE", "Finishing
 # Meter samples older than this are history (e.g. replayed after an outage), not live values.
 LIVE_MAX_AGE = timedelta(minutes=10)
 
+# A charger clock further off than this makes lease expiry times unreliable.
+CLOCK_SKEW_LIMIT_S = 120
+# A session that started this long before the connection opened was started while
+# the charger couldn't reach us (it's being reported late).
+OFFLINE_START_MARGIN = timedelta(seconds=60)
+
 TRUE = {"true", "1", "yes", "on", "enabled"}
 FALSE = {"false", "0", "no", "off", "disabled"}
+BOOL_PAIRS = [("true", "false"), ("1", "0"), ("yes", "no"), ("on", "off"), ("enabled", "disabled")]
+# Words in a configuration key's name that mean its value is a number or text,
+# not a switch: AutoStartDelay=0 is a delay, not "autostart off".
+NOT_A_SWITCH = ("delay", "time", "timeout", "interval", "count", "duration", "max", "min",
+                "second", "minute", "tag", "level", "limit", "percent", "current", "power")
 # Vendor config keys that tell whether the charger starts charging on plug-in by
 # itself (no RFID card, no server). (substring of the lower-cased key, the value
 # that means "starts by itself"). Not standard OCPP, so this is a best guess.
@@ -80,6 +93,62 @@ def clock_synced() -> bool | None:
     return state != 5  # TIME_ERROR: clock not synchronized
 
 
+# The kernel also reports "not synchronized" when NTP has merely been out of
+# reach for ~9 hours (an internet outage), while the clock is still within
+# seconds. Only a clock that hasn't synced since boot is untrustworthy (a Pi
+# without clock battery after a power cut), so one sync per boot is enough.
+TIMESYNCD_MARKER = Path("/run/systemd/timesync/synchronized")  # timesyncd: synced since boot
+_synced_this_boot = False
+
+
+def _boot_id() -> str | None:
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip() or None
+    except OSError:
+        return None
+
+
+def _marker_file() -> Path | None:
+    """Where we note "synced this boot", so a restarted server still knows.
+    systemd's RuntimeDirectory= (under /run, emptied at every boot)."""
+    directory = os.environ.get("RUNTIME_DIRECTORY", "").split(":")[0]
+    return Path(directory) / "clock-synced" if directory else None
+
+
+def synced_earlier_this_boot() -> bool:
+    if TIMESYNCD_MARKER.exists():
+        return True
+    marker, boot = _marker_file(), _boot_id()
+    try:
+        return bool(marker and boot and marker.read_text().strip() == boot)
+    except OSError:
+        return False
+
+
+def _remember_synced() -> None:
+    marker, boot = _marker_file(), _boot_id()
+    if marker and boot:
+        try:
+            marker.write_text(boot + "\n")
+        except OSError as e:
+            log.warning("could not write %s: %s", marker, e)
+
+
+def clock_trusted() -> bool:
+    """Whether the Pi's clock can be used for limit expiry times: it has been
+    NTP-synchronized at least once since boot (or we can't tell: not Linux)."""
+    global _synced_this_boot
+    state = clock_synced()
+    if state is None:
+        return True
+    if state:
+        if not _synced_this_boot:
+            _synced_this_boot = True
+            _remember_synced()
+        return True
+    return _synced_this_boot or synced_earlier_this_boot()
+
+
 class CommandError(Exception):
     """A command could not be carried out (rejected, timed out, offline, ...)."""
 
@@ -114,6 +183,19 @@ def parse_ts(value) -> datetime | None:
     return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
 
 
+def bool_value(current: str, want: bool) -> str:
+    """The value meaning `want`, written the way the key already writes it
+    (1/0, yes/no, Enabled/Disabled, ...)."""
+    cur = str(current or "").strip()
+    for t, f in BOOL_PAIRS:
+        if cur.lower() in (t, f):
+            out = t if want else f
+            if cur.isupper() and len(cur) > 1:
+                return out.upper()
+            return out.capitalize() if cur[:1].isupper() else out
+    return "true" if want else "false"
+
+
 def _clean_amps(amps) -> float | int:
     a = float(amps)
     return int(a) if a.is_integer() else round(a, 1)
@@ -122,6 +204,7 @@ def _clean_amps(amps) -> float | int:
 class Charger(_ChargePoint):
     # Delays, as class attributes so the tests can shorten them.
     CONNECT_SETTLE_S = 3.0   # after the socket opens, before we start asking things
+    CLOCK_SET_EVERY_S = 3600.0  # at most this often, ask the charger to take our time
     BOOT_SETTLE_S = 2.0      # after a BootNotification, before re-applying the limit
     LEASE_TICK_S = 30.0      # how often the lease loop checks whether a renewal is due
 
@@ -147,6 +230,12 @@ class Charger(_ChargePoint):
         self.num_connectors: int | None = None    # from the NumberOfConnectors configuration key
         self.safety: dict | None = None           # result of check_safety()
         self.messages = 0                         # messages received on this connection
+        self._connected_dt = datetime.now(timezone.utc)
+        self._skews: deque = deque(maxlen=20)     # charger timestamp minus our time, seconds
+        self._untrusted_time_sent = False         # we gave it the time before our clock synced
+        self._boot_requested_until: float | None = None  # a BootNotification we asked for
+        self._last_clock_set: float | None = None
+        self.free_vend_tags: set[str] = set()     # idTags the charger uses for free vend
         self.offline_since: float | None = None   # monotonic time the connection ended
 
     async def load(self) -> None:
@@ -188,10 +277,20 @@ class Charger(_ChargePoint):
             "serial": kw.get("charge_point_serial_number") or kw.get("charge_box_serial_number"),
             "firmware": kw.get("firmware_version"),
         }
-        log.info("%s booted: %s %s (fw %s)", self.id, charge_point_vendor,
-                 charge_point_model, self.info["firmware"])
-        self._boot_pending = True   # until _after_boot has run, the lease loop keeps its hands off
-        spawn(self._after_boot())
+        if not clock_trusted():
+            # The charger sets its clock from our answer. We'll correct it once ours syncs.
+            self._untrusted_time_sent = True
+        self._skews.clear()   # its clock is about to be set from our answer
+        requested = self._boot_requested_until is not None and time.monotonic() < self._boot_requested_until
+        self._boot_requested_until = None
+        if requested:
+            # We asked for this one (to set its clock): it didn't reboot.
+            log.info("%s: sent the BootNotification we asked for; its clock is set", self.id)
+        else:
+            log.info("%s booted: %s %s (fw %s)", self.id, charge_point_vendor,
+                     charge_point_model, self.info["firmware"])
+            self._boot_pending = True   # until _after_boot has run, the lease loop keeps its hands off
+            spawn(self._after_boot())
         return call_result.BootNotification(
             current_time=utcnow(), interval=self.cfg.heartbeat_interval, status="Accepted")
 
@@ -255,6 +354,10 @@ class Charger(_ChargePoint):
         await asyncio.sleep(self.CONNECT_SETTLE_S)
         while self.online:
             try:
+                await self.set_charger_clock_if_needed()
+            except Exception:
+                log.exception("%s: setting the charger's clock failed", self.id)
+            try:
                 due = self._limit_sent is None or \
                     time.monotonic() - self._limit_sent >= self.lease_renew_seconds()
                 if self.limit_a is not None and due and not self._boot_pending:
@@ -282,6 +385,50 @@ class Charger(_ChargePoint):
                 return False
             log.debug("%s: renewed %s A limit until %s", self.id, amps, self.limit_expires)
             return True
+
+    # -- the charger's clock ---------------------------------------------------
+    def _observe_time(self, value) -> None:
+        """Note how far a timestamp from the charger is from our time. Only for
+        messages sent right away (StatusNotification): transaction messages and
+        meter values may have been queued while offline and arrive late."""
+        ts = parse_ts(value)
+        if ts is not None:
+            self._skews.append((ts - datetime.now(timezone.utc)).total_seconds())
+
+    @property
+    def clock_skew(self) -> float | None:
+        """How far the charger's clock is ahead (+) or behind (-), in seconds.
+        The largest recent offset: a message delayed in transit only looks
+        further behind, never ahead."""
+        return max(self._skews) if self._skews else None
+
+    async def set_charger_clock_if_needed(self) -> bool:
+        """Lease expiry times are absolute, so the charger's clock must agree with
+        ours. Ask it to send a BootNotification (without rebooting): our answer
+        carries the time, which every charger takes. At most once an hour."""
+        if not clock_trusted():
+            return False
+        skew = self.clock_skew
+        if self._untrusted_time_sent:
+            reason = "it was given the time before the Pi's clock was synchronized"
+        elif skew is not None and abs(skew) > CLOCK_SKEW_LIMIT_S:
+            reason = f"its clock is {abs(skew) / 60:.0f} min {'ahead' if skew > 0 else 'behind'}"
+        else:
+            return False
+        now = time.monotonic()
+        if self._last_clock_set is not None and now - self._last_clock_set < self.CLOCK_SET_EVERY_S:
+            return False
+        self._last_clock_set = now
+        log.warning("%s: setting the charger's clock: %s", self.id, reason)
+        self._boot_requested_until = now + 60
+        try:
+            await self.trigger("BootNotification")
+        except CommandError as e:
+            self._boot_requested_until = None
+            log.warning("%s: charger didn't accept the request to set its clock: %s", self.id, e)
+            return False
+        self._untrusted_time_sent = False
+        return True
 
     @property
     def limit_lapsed(self) -> bool:
@@ -314,7 +461,7 @@ class Charger(_ChargePoint):
         for key, k in sorted(keys.items()):
             name = key.lower().replace("-", "")
             val = str(k["value"] or "").strip().lower()
-            if val not in TRUE | FALSE:
+            if val not in TRUE | FALSE or any(word in name for word in NOT_A_SWITCH):
                 continue
             good = next((g for needle, g in AUTOSTART_KEYS if needle in name), None)
             if good is None:
@@ -326,21 +473,30 @@ class Charger(_ChargePoint):
             if result["autostart"] == "unknown":
                 result.update(autostart="no", autostart_key=f"{key} = {k['value']}")
                 if not k["readonly"]:
-                    autostart_fix = {"key": key, "value": "true" if good else "false",
+                    autostart_fix = {"key": key, "value": bool_value(k["value"], good),
                                      "label": "Start charging on plug-in"}
         if autostart_fix:
             result["fixes"].append(autostart_fix)
 
+        def on(name):
+            k = keys.get(name)
+            return k is not None and str(k["value"] or "").strip().lower() in TRUE
+
         offline_unknown = keys.get("AllowOfflineTxForUnknownId")
-        local_offline = keys.get("LocalAuthorizeOffline")
-        if offline_unknown is not None or local_offline is not None:
-            result["offline_rfid"] = any(
-                k is not None and str(k["value"]).lower() in TRUE for k in (offline_unknown, local_offline))
+        if offline_unknown is not None or "LocalAuthorizeOffline" in keys:
+            # Which cards work while the Pi is down. This server never sends the
+            # charger a card list, so only "any card" or its cache of recent cards.
+            if on("AllowOfflineTxForUnknownId"):
+                result["offline_rfid"] = "any"
+            elif on("LocalAuthorizeOffline") and on("AuthorizationCacheEnabled"):
+                result["offline_rfid"] = "cached"
+            else:
+                result["offline_rfid"] = "none"
             # Only worth loosening card checks if the charger doesn't start by itself anyway.
             if (result["autostart"] != "yes" and offline_unknown is not None
-                    and not offline_unknown["readonly"]
-                    and str(offline_unknown["value"]).lower() not in TRUE):
-                result["fixes"].append({"key": "AllowOfflineTxForUnknownId", "value": "true",
+                    and not offline_unknown["readonly"] and result["offline_rfid"] != "any"):
+                result["fixes"].append({"key": "AllowOfflineTxForUnknownId",
+                                        "value": bool_value(offline_unknown["value"], True),
                                         "label": "Accept any RFID card while offline"})
         self.safety = result
         if result["autostart"] != "yes":
@@ -354,6 +510,7 @@ class Charger(_ChargePoint):
 
     @on("StatusNotification")
     async def on_status_notification(self, connector_id, error_code, status, **kw):
+        self._observe_time(kw.get("timestamp"))
         self.connectors[connector_id] = {
             "status": status,
             "error_code": error_code,
@@ -374,11 +531,27 @@ class Charger(_ChargePoint):
                                            kw.get("timestamp") or utcnow(), "NoStopReceived")
         return call_result.StatusNotification()
 
-    def _tag_status(self, id_tag: str) -> str:
+    def _tag_status(self, id_tag: str, started: str | None = None) -> str:
         tags = self.cfg.allowed_tags
-        if not tags or id_tag in tags or id_tag == self.cfg.remote_id_tag:
+        if not tags or id_tag in tags or id_tag == self.cfg.remote_id_tag or id_tag in self.free_vend_tags:
+            return "Accepted"
+        if started is not None and self._started_offline(started):
+            # Fail-open: it started while the charger couldn't reach us. Rejecting
+            # it now would only make the charger stop a car that is already charging.
+            log.info("%s: accepting tag %r: its session started while the charger was offline",
+                     self.id, id_tag)
             return "Accepted"
         return "Invalid"
+
+    def _started_offline(self, started: str) -> bool:
+        ts = parse_ts(started)
+        if ts is None:
+            return False
+        # Read the charger's timestamp on our clock. Only a clock that runs ahead
+        # is corrected for: one that runs behind makes a start look earlier,
+        # which errs on the side of accepting it.
+        ahead = max(self.clock_skew or 0.0, 0.0)
+        return ts - timedelta(seconds=ahead) < self._connected_dt - OFFLINE_START_MARGIN
 
     @on("Authorize")
     async def on_authorize(self, id_tag, **kw):
@@ -394,7 +567,7 @@ class Charger(_ChargePoint):
         else:
             log.info("%s: session %s started on connector %s (tag %s)", self.id, tx_id, connector_id, id_tag)
         return call_result.StartTransaction(
-            transaction_id=tx_id, id_tag_info={"status": self._tag_status(id_tag)})
+            transaction_id=tx_id, id_tag_info={"status": self._tag_status(id_tag, timestamp)})
 
     @on("StopTransaction")
     async def on_stop_transaction(self, meter_stop, timestamp, transaction_id, **kw):
@@ -408,7 +581,7 @@ class Charger(_ChargePoint):
                 self.meter.setdefault(cid, {})["power_w"] = 0
         log.info("%s: session %s stopped (%s)", self.id, transaction_id, reason)
         id_tag = kw.get("id_tag")
-        extra = {"id_tag_info": {"status": self._tag_status(id_tag)}} if id_tag else {}
+        extra = {"id_tag_info": {"status": self._tag_status(id_tag, timestamp)}} if id_tag else {}
         return call_result.StopTransaction(**extra)
 
     @on("MeterValues")
@@ -538,7 +711,7 @@ class Charger(_ChargePoint):
     async def _apply_limit(self, amps) -> str:
         """Send the limit to the charger and record it. Caller holds _limit_lock."""
         lease = self.cfg.limit_lease_minutes
-        if lease > 0 and self.cfg.require_clock_sync and clock_synced() is False:
+        if lease > 0 and self.cfg.require_clock_sync and not clock_trusted():
             raise CommandError("the Pi's clock isn't synchronized (NTP) yet, so the limit can't "
                                "get a reliable expiry time; it will be applied once it is")
         profile = {
@@ -625,12 +798,17 @@ class Charger(_ChargePoint):
                  "value": pick(k, "value")} for k in (res.configuration_key or [])]
         keys = [k for k in keys if isinstance(k["key"], str) and k["key"]]  # nameless: can't be changed
         keys.sort(key=lambda k: k["key"])
+        free_vend = set()
         for k in keys:
+            name = k["key"].lower().replace("_", "").replace("-", "")
+            if "freevend" in name and "tag" in name and k["value"]:
+                free_vend.add(str(k["value"]))
             if k["key"] == "NumberOfConnectors":
                 try:
                     self.num_connectors = max(1, int(k["value"]))
                 except (TypeError, ValueError):
                     pass
+        self.free_vend_tags = free_vend
         return {"keys": keys, "unknown": res.unknown_key or []}
 
     async def change_configuration(self, key: str, value: str) -> str:
@@ -656,6 +834,14 @@ class Charger(_ChargePoint):
             return None       # meter reset or replaced: unknown
         return energy - tx["meter_start"]
 
+    @property
+    def disabled(self) -> bool:
+        """Made Inoperative (ChangeAvailability): the whole charger, or every connector."""
+        if self.connectors.get(0, {}).get("status") == "Unavailable":
+            return True
+        statuses = [self.connectors[c]["status"] for c in self.connectors if c > 0]
+        return bool(statuses) and all(st == "Unavailable" for st in statuses)
+
     def to_dict(self) -> dict:
         ids = self.connector_ids()
         connectors = []
@@ -678,6 +864,8 @@ class Charger(_ChargePoint):
             "last_seen": self.last_seen,
             "info": self.info,
             "charger_status": self.connectors.get(0, {}).get("status"),
+            "disabled": self.disabled,
+            "clock_skew": self.clock_skew,
             "limit_a": self.limit_a,
             "limit_expires": self.limit_expires,
             "limit_state": self.limit_state(),

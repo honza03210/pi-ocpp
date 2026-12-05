@@ -122,15 +122,30 @@ own maximum. When the Pi comes back, it re-applies your limit.
    charging on its own. If it doesn't, turn on free vend / autostart in the charger.
 6. `sudo systemctl start ocpp-server`, then set `LIMIT_LEASE_MINUTES` back to 60.
 
-Also check the charger's clock: `validTo` is an absolute time, and the server sets the
-charger's clock on every boot (BootNotification). A charger with a badly wrong clock
-would expire limits too early or too late.
+The charger's clock matters: `validTo` is an absolute time, so a charger whose clock
+is behind keeps a limit longer, and one that's ahead drops it early. The server sets
+the charger's clock whenever it boots (BootNotification). It also measures the charger's
+clock from the timestamps in its status messages. If it's more than 2 minutes off, or
+if the charger got its time while the Pi's own clock wasn't synchronized yet, the server
+asks the charger for a BootNotification (no reboot) to set it again, at most once an
+hour. If the panel keeps showing a clock warning, turn on NTP in the charger.
 
 The Pi's clock matters too. A Raspberry Pi has no clock battery, so after a power cut
 it runs on a stale time until NTP syncs. Until then the server holds every limit back:
 the charger stays at full power and the UI shows the limit as "not applied yet". It is
-sent as soon as the clock is synchronized. If the Pi can't reach an NTP server, run
+sent as soon as the clock is synchronized. One sync per boot is enough: if the internet
+goes down later, limits keep working. If the Pi can't reach an NTP server at all, run
 one on your LAN, or set `REQUIRE_CLOCK_SYNC=0` if you're sure the clock is right.
+
+Two things aren't covered by the failsafe:
+
+- **Disable charger** is stored on the charger and doesn't expire. If the Pi dies
+  while the charger is disabled, it won't charge. To stop charging for a while, use
+  **Pause (0 A)**, which does expire.
+- **RFID cards** while the Pi is down: the charger accepts any card only if
+  `AllowOfflineTxForUnknownId` is on. Otherwise only cards it has seen recently work
+  (with `LocalAuthorizeOffline` and its authorization cache), or none. The panel shows
+  which applies. With free vend / autostart on, this doesn't matter.
 
 If renewing a limit fails, the server retries every 30 s. The Overnight safety panel
 shows the error, and once the lease on the charger has run out, the health check
@@ -161,12 +176,12 @@ pointing at the Pi's local IP.
 | `OCPP_PORT` / `WEB_PORT` | 9000 / 8080 | Ports |
 | `DB_PATH` | `ocpp.db` (under systemd: `/var/lib/ocpp-server/ocpp.db`) | SQLite file |
 | `ALLOWED_CHARGERS` | empty (any, up to 10) | Comma-separated charger ids to accept |
-| `ALLOWED_TAGS` | empty (any) | Comma-separated RFID tags to accept |
+| `ALLOWED_TAGS` | empty (any) | Comma-separated RFID tags to accept. The charger's free-vend tag (a `FreeVend…IdTag` key) and sessions it started while it couldn't reach the Pi are always accepted, so the charger doesn't stop a car that is already charging |
 | `REMOTE_ID_TAG` | `webui` | idTag used for "Start charging" |
 | `OCPP_CHARGER_PASSWORD` | empty | Require Basic auth from the charger (username = charger id) |
 | `PROFILE_KIND` | `Relative` | Try `Absolute` if your charger rejects limits |
 | `REAPPLY_LIMIT` | 1 | After the charger reboots: 1 = put the saved limit back, 0 = remove it |
-| `REQUIRE_CLOCK_SYNC` | 1 | Hold limits back until NTP has set the Pi's clock (see below) |
+| `REQUIRE_CLOCK_SYNC` | 1 | Hold limits back until NTP has set the Pi's clock once since boot (see above) |
 | `HEARTBEAT_INTERVAL` | 60 | Seconds, sent to the charger on boot |
 | `LIMIT_LEASE_MINUTES` | 60 | Limits/pauses expire on the charger this long after the Pi stops renewing them (0 = never, not fail-safe). Renewed every quarter of this |
 | `HEALTHCHECK_URL` | empty | Uptime monitor ping URL (e.g. healthchecks.io) for phone alerts |

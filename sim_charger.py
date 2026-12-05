@@ -17,7 +17,7 @@ import asyncio
 import base64
 import logging
 import random
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from ocpp.routing import on
 from ocpp.v16 import ChargePoint, call, call_result
@@ -60,17 +60,26 @@ class Wallbox:
         self.energy_wh = float(random.randint(100_000, 900_000))
         self.limit_a = HARDWARE_MAX_A
         self.limit_valid_to: datetime | None = None
+        self.clock_offset = 0.0   # seconds its clock is ahead of real time; set from BootNotification
         self.config = {  # key -> [value, readonly]
             "HeartbeatInterval": ["60", False],
             "MeterValueSampleInterval": [str(SAMPLE_S), False],
             "MeterValuesSampledData": ["Energy.Active.Import.Register,Power.Active.Import,Current.Import", False],
             "LocalAuthorizeOffline": ["true", False],
             "AllowOfflineTxForUnknownId": ["false", False],
+            "AuthorizationCacheEnabled": ["true", False],
             "AuthorizeRemoteTxRequests": ["false", False],
             "FreeVendActive": ["true", False],   # vendor-specific, like many real chargers
             "ChargeProfileMaxStackLevel": ["10", True],
             "NumberOfConnectors": ["1", True],
         }
+
+    def clock(self) -> datetime:
+        """What the wallbox believes the time is."""
+        return datetime.now(timezone.utc) + timedelta(seconds=self.clock_offset)
+
+    def now(self) -> str:
+        return self.clock().isoformat(timespec="seconds")
 
     def amps(self) -> float:
         return min(self.limit_a, CAR_MAX_A) if self.status == "Charging" else 0.0
@@ -90,7 +99,7 @@ class Wallbox:
     async def physics(self):
         while True:
             await asyncio.sleep(SAMPLE_S)
-            if self.limit_valid_to and datetime.now(timezone.utc) >= self.limit_valid_to:
+            if self.limit_valid_to and self.clock() >= self.limit_valid_to:
                 logging.info("limit of %s A expired (validTo passed) -> back to %s A",
                              self.limit_a, HARDWARE_MAX_A)
                 self.limit_a, self.limit_valid_to = HARDWARE_MAX_A, None
@@ -116,10 +125,14 @@ class SimCharger(ChargePoint):
             charge_point_vendor="SimVendor", charge_point_model="SimCharger 11kW",
             firmware_version="1.0.0", charge_point_serial_number="SIM-0001"))
         logging.info("boot: %s", res.status)
+        # Like a real charger, take the central system's time as our own.
+        server_time = datetime.fromisoformat(res.current_time.replace("Z", "+00:00"))
+        self.box.clock_offset = (server_time - datetime.now(timezone.utc)).total_seconds()
         await self.send_status()
 
     async def send_status(self):
-        await self.call(call.StatusNotification(connector_id=1, error_code="NoError", status=self.box.status))
+        await self.call(call.StatusNotification(connector_id=1, error_code="NoError",
+                                                status=self.box.status, timestamp=self.box.now()))
 
     async def send_meter(self):
         b = self.box
@@ -133,7 +146,7 @@ class SimCharger(ChargePoint):
         ]
         await self.call(call.MeterValues(
             connector_id=1, transaction_id=b.tx_id,
-            meter_value=[{"timestamp": now(), "sampledValue": values}]))
+            meter_value=[{"timestamp": b.now(), "sampledValue": values}]))
 
     async def heartbeats(self):
         while True:
@@ -144,7 +157,7 @@ class SimCharger(ChargePoint):
         b = self.box
         await b.set_status("Preparing")
         res = await self.call(call.StartTransaction(
-            connector_id=1, id_tag=id_tag, meter_start=round(b.energy_wh), timestamp=now()))
+            connector_id=1, id_tag=id_tag, meter_start=round(b.energy_wh), timestamp=b.now()))
         b.tx_id = res.transaction_id
         await b.set_status("Charging" if b.limit_a > 0 else "SuspendedEVSE")
 
@@ -154,7 +167,7 @@ class SimCharger(ChargePoint):
         tx, b.tx_id = b.tx_id, None
         b.status = "Finishing"
         await self.call(call.StopTransaction(
-            meter_stop=round(b.energy_wh), timestamp=now(), transaction_id=tx, reason=reason))
+            meter_stop=round(b.energy_wh), timestamp=b.now(), transaction_id=tx, reason=reason))
         await self.send_status()
         await b.set_status("Available" if b.available else "Unavailable")
 

@@ -30,7 +30,7 @@ from aiohttp import web
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
-from chargepoint import Charger, CommandError, clock_synced, spawn, utcnow
+from chargepoint import Charger, CommandError, clock_trusted, spawn, utcnow
 from store import AsyncStore, Store
 
 log = logging.getLogger("ocpp-server")
@@ -385,7 +385,7 @@ def build_web_app(cs: CentralSystem) -> web.Application:
             "limits": {"min_amps": cfg.min_amps, "max_amps": cfg.max_amps},
             "failsafe": {"lease_minutes": cfg.limit_lease_minutes, "health": cs.health,
                          "charger_auth": bool(cfg.charger_password),
-                         "clock_synced": clock_synced() if cfg.require_clock_sync else None},
+                         "clock_synced": clock_trusted() if cfg.require_clock_sync else None},
             "server_time": utcnow(),
         })
 

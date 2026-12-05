@@ -18,6 +18,10 @@ Type=notify
 NotifyAccess=main
 WatchdogSec=60
 StateDirectory=ocpp-server
+# /run/ocpp-server: remembers "clock synced since boot" across service restarts
+# (emptied at every boot, which is the point).
+RuntimeDirectory=ocpp-server
+RuntimeDirectoryPreserve=yes
 
 # Hardening
 NoNewPrivileges=true

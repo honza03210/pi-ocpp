@@ -87,6 +87,9 @@ class SimTestCase(unittest.IsolatedAsyncioTestCase):
             mock.patch.object(Charger, "LEASE_TICK_S", 0.05),
             mock.patch.object(Charger, "lease_renew_seconds", lambda _self: self.lease_renew_s),
             mock.patch("chargepoint.clock_synced", return_value=True),
+            # Each test starts as if the Pi had just booted and never synced.
+            mock.patch("chargepoint._synced_this_boot", False),
+            mock.patch("chargepoint.synced_earlier_this_boot", return_value=False),
         ]
         for p in patches:
             p.start()
