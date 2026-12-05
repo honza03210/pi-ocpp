@@ -494,6 +494,22 @@ def build_web_app(cs: CentralSystem) -> web.Application:
         except (sqlite3.Error, ValueError, TypeError):
             return []
 
+    def server_ip(request) -> str | None:
+        """The Pi's IPv4 address for the page to show: the one the browser reached,
+        else the one with the default route (no packet is sent)."""
+        sockname = request.transport.get_extra_info("sockname") if request.transport else None
+        ip = sockname[0] if sockname else ""
+        ip = ip.removeprefix("::ffff:")
+        if ip and ":" not in ip and not ip.startswith("127."):
+            return ip
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.connect(("10.255.255.255", 1))
+                ip = sock.getsockname()[0]
+            return None if ip.startswith(("0.", "127.")) else ip
+        except OSError:
+            return None
+
     async def state(request):
         try:
             sessions = await cs.store.recent_sessions(20)
@@ -511,6 +527,7 @@ def build_web_app(cs: CentralSystem) -> web.Application:
                          "clock_synced": clock_trusted() if cfg.require_clock_sync else None},
             "tariff": tariff_state(await cs.get_tariff()),
             "server_time": utcnow(),
+            "server": {"ip": server_ip(request), "ocpp_port": cfg.ocpp_port},
         })
 
     def tariff_state(t: Tariff) -> dict:

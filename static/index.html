@@ -194,6 +194,8 @@
           background: var(--accent-soft); padding: 1px 8px; border-radius: 999px; }
   .empty { padding: 28px 20px; text-align: center; color: var(--muted); }
   .empty code { background: var(--sunk); color: var(--text); padding: 2px 6px; border-radius: 6px; }
+  .empty .ip { margin: 18px 0 0; }
+  .empty .ip strong { color: var(--text); font-size: 20px; font-variant-numeric: tabular-nums; }
   .muted { color: var(--muted); }
 
   /* Dialogs */
@@ -582,7 +584,11 @@ const CS = {
   "Energy": "Energie", "Result": "Výsledek", "In progress": "Probíhá",
   "No charger has connected yet.": "Zatím se nepřipojila žádná nabíječka.",
   "In your charger's settings, set the OCPP backend URL to {url}": "V nastavení nabíječky zadejte jako adresu OCPP serveru {url}",
-  "(OCPP 1.6J. Many chargers add their own ID to the end of the URL.)": "(OCPP 1.6J. Mnoho nabíječek si na konec adresy přidá vlastní ID.)",
+  "(OCPP 1.6J. The end, garage, is the charger's name: any name works. If your charger adds its own ID to the URL, leave it off: {short})":
+    "(OCPP 1.6J. Konec adresy, garage, je jméno nabíječky: může být jakékoli. Pokud nabíječka přidává své ID k adrese sama, vynechte ho: {short})",
+  "The Pi's address: {ip}": "Adresa Pi: {ip}",
+  "Reserve it for the Pi in your router (a DHCP reservation), so the charger can always find it.":
+    "V routeru ji pro Pi zarezervujte (rezervace DHCP), aby ho nabíječka vždy našla.",
   // freshness and the Pi being unreachable
   "Up to date": "Aktuální", "Updated {s} s ago": "Aktualizováno před {s} s", "Updated {time}": "Aktualizováno {time}", "Retrying…": "Zkouším znovu…",
   "If the Pi itself is down, your car still charges: with the default settings, limits and pauses end on their own within an hour.":
@@ -1117,6 +1123,20 @@ function draftMorning(c, v) {
 // The charger takes its current from the ChargeRate key: no expiry, and a pause stops the session.
 const rateMode = c => c?.limit_method === "rate";
 
+// No charger yet: what to enter in the charger, with the Pi's numeric address
+// (chargers rarely understand names like charge.local).
+function renderEmpty() {
+  const ip = state.server?.ip, port = state.server?.ocpp_port || 9000;
+  const host = ip || location.hostname;
+  const url = `ws://${host}:${port}/garage`;
+  return `<div class="card empty">${t("No charger has connected yet.")}<br><br>
+    ${t("In your charger's settings, set the OCPP backend URL to {url}", {url: `<code>${esc(url)}</code>`})}<br>
+    <span class="muted">${t("(OCPP 1.6J. The end, garage, is the charger's name: any name works. If your charger adds its own ID to the URL, leave it off: {short})",
+      {short: `<code>${esc(`ws://${host}:${port}/`)}</code>`})}</span>
+    ${ip ? `<p class="ip">${t("The Pi's address: {ip}", {ip: `<strong>${esc(ip)}</strong>`})}<br>
+      <span class="muted">${t("Reserve it for the Pi in your router (a DHCP reservation), so the charger can always find it.")}</span></p>` : ""}</div>`;
+}
+
 function renderLimit(c) {
   const L = state.limits, fs = state.failsafe, online = c.online, id = esc(c.id);
   if (draftLimit[c.id] && draftLimit[c.id].base !== c.limit_a) delete draftLimit[c.id];
@@ -1402,9 +1422,7 @@ function render() {
   if (!dragging && !box.querySelector("button[data-busy]")) {
     morph(box, state.chargers.length
       ? state.chargers.map(renderCharger).join("")
-      : `<div class="card empty">${t("No charger has connected yet.")}<br><br>
-         ${t("In your charger's settings, set the OCPP backend URL to {url}", {url: `<code>ws://${esc(location.hostname)}:9000/</code>`})}<br>
-         <span class="muted">${t("(OCPP 1.6J. Many chargers add their own ID to the end of the URL.)")}</span></div>`);
+      : renderEmpty());
   }
   $(".sessions").hidden = false;
   morph($("#sessions"), renderSessions(state.sessions));
