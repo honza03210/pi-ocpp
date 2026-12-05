@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="cs">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -41,10 +41,12 @@
   svg.ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2;
            stroke-linecap: round; stroke-linejoin: round; vertical-align: -3px; }
 
-  header.top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+  header.top { display: flex; align-items: center; justify-content: space-between; gap: 12px;
                max-width: 720px; margin: 0 auto; padding: 18px 18px 10px; }
   header.top h1 { font-size: 15px; font-weight: 600; margin: 0; color: var(--muted); letter-spacing: .01em; }
   #conn { font-size: 13px; color: var(--muted); }
+  .top-end { display: flex; align-items: center; gap: 2px; }
+  #lang { font-size: 13px; font-weight: 500; }
   main { max-width: 720px; margin: 0 auto; padding: 0 12px 48px; display: grid; gap: 14px; }
   #stale { display: none; gap: 10px; padding: 12px 14px; border-radius: var(--r-sm);
            background: var(--bad-soft); color: var(--bad); }
@@ -262,35 +264,35 @@
 </head>
 <body>
 <header class="top">
-  <h1>Charger</h1>
-  <span id="conn">Connecting…</span>
+  <h1 data-i18n>Charger</h1>
+  <div class="top-end"><span id="conn">Connecting…</span><button id="lang" class="quiet"></button></div>
 </header>
 <main>
   <div id="stale" role="alert"></div>
-  <div id="chargers"><div class="card empty">Waiting for the Pi…</div></div>
+  <div id="chargers"><div class="card empty" data-i18n>Waiting for the Pi…</div></div>
   <section class="card sessions" aria-labelledby="sessions-h" hidden>
-    <h2 id="sessions-h">Recent sessions</h2>
+    <h2 id="sessions-h" data-i18n>Recent sessions</h2>
     <div id="sessions"></div>
   </section>
 </main>
 <div id="announce" class="sr-only" aria-live="polite"></div>
 
 <dialog id="cfg-dlg" aria-labelledby="cfg-h">
-  <div class="dlg-head"><h2 id="cfg-h">Charger configuration</h2><button data-close>Close</button></div>
+  <div class="dlg-head"><h2 id="cfg-h" data-i18n>Charger configuration</h2><button data-close data-i18n>Close</button></div>
   <div class="dlg-body">
-    <p>Settings stored in the charger. The ones that matter when the Pi is down come first. Saving sends the change straight to the charger.</p>
+    <p data-i18n>Settings stored in the charger. The ones that matter when the Pi is down come first. Saving sends the change straight to the charger.</p>
     <input id="cfg-filter" type="search" placeholder="Filter settings…" aria-label="Filter settings">
     <div id="cfg-body" class="cfg">Loading…</div>
   </div>
 </dialog>
 
 <dialog id="log-dlg" aria-labelledby="log-h">
-  <div class="dlg-head"><h2 id="log-h">Charger messages</h2><button data-close>Close</button></div>
+  <div class="dlg-head"><h2 id="log-h" data-i18n>Charger messages</h2><button data-close data-i18n>Close</button></div>
   <div class="dlg-body">
-    <p>What the charger and the Pi said to each other (OCPP), newest at the bottom. Open a message to see what it carried.</p>
+    <p data-i18n>What the charger and the Pi said to each other (OCPP), newest at the bottom. Open a message to see what it carried.</p>
     <div class="log-tools">
-      <label class="switch"><input type="checkbox" role="switch" id="log-meter"> <span>Show meter readings</span></label>
-      <button id="log-copy">Copy all</button>
+      <label class="switch"><input type="checkbox" role="switch" id="log-meter"> <span data-i18n>Show meter readings</span></label>
+      <button id="log-copy" data-i18n>Copy all</button>
     </div>
     <ol class="log" id="log-body"></ol>
   </div>
@@ -301,7 +303,7 @@
     <h2 id="ask-h"></h2>
     <p id="ask-text"></p>
     <div class="row-actions">
-      <button value="cancel" id="ask-no">Cancel</button>
+      <button value="cancel" id="ask-no" data-i18n>Cancel</button>
       <button value="yes" id="ask-yes"></button>
     </div>
   </form>
@@ -310,6 +312,322 @@
 <div id="toasts" aria-live="polite"></div>
 
 <script>
+// ---- language -------------------------------------------------------------------
+// Czech by default; English is one tap away in the header and remembered per browser.
+// Texts are keyed by their English wording ("{name}" for values; "|context" after a
+// key tells apart words that are the same in English), so English needs no table and
+// a text missing from the Czech table shows in English rather than not at all.
+const LANG_KEY = "pi-ocpp-lang";
+let lang = (() => { try { return localStorage.getItem(LANG_KEY); } catch { return null; } })();
+if (lang !== "en" && lang !== "cs") lang = "cs";
+const locale = () => lang === "cs" ? "cs-CZ" : undefined;
+const missing = new Set();      // Czech texts not in the table (see the walk-through test)
+function t(key, vars = {}) {
+  let s = key;
+  if (lang === "cs") {
+    if (CS[key] != null) s = CS[key];
+    else missing.add(key);
+  }
+  if (s === key) s = key.split("|")[0];
+  return s.replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? "");
+}
+// "3 problems": Czech has three forms (1, 2–4, 5 and more).
+const PLURALS = {
+  problem: [["problem", "problems"], ["problém", "problémy", "problémů"]],
+  suggestion: [["suggestion", "suggestions"], ["doporučení", "doporučení", "doporučení"]],
+  "security tip": [["security tip", "security tips"], ["bezpečnostní tip", "bezpečnostní tipy", "bezpečnostních tipů"]],
+  "more suggestion": [["more suggestion", "more suggestions"], ["další doporučení", "další doporučení", "dalších doporučení"]],
+  "check passes": [["check passes", "checks pass"], ["kontrola v pořádku", "kontroly v pořádku", "kontrol v pořádku"]],
+  message: [["message", "messages"], ["zpráva", "zprávy", "zpráv"]],
+  amp: [["amp", "amps"], ["ampér", "ampéry", "ampérů"]],
+};
+function tn(n, word) {
+  const [en, cs] = PLURALS[word];
+  if (lang === "cs") return `${n}\u00a0${cs[n === 1 ? 0 : n >= 2 && n <= 4 ? 1 : 2]}`;
+  return `${n}\u00a0${en[n === 1 ? 0 : 1]}`;
+}
+// Messages from the server (also used by scripts, so they stay English there).
+const SERVER_CS = [
+  [/^charger is offline$/, "nabíječka je offline"],
+  [/^charger did not answer in time$/, "nabíječka neodpověděla včas"],
+  [/^charger returned an error: (.*)$/s, "nabíječka vrátila chybu: $1"],
+  [/^request failed: (.*)$/s, "požadavek selhal: $1"],
+  [/^charger answered (.*)$/, "nabíječka odpověděla $1"],
+  [/^no active session on this connector$/, "na tomto konektoru neprobíhá nabíjení"],
+  [/^limit must be 0 \(pause\) or (.*)$/, "limit musí být 0 (pauza) nebo $1"],
+  [/^an end time is only for a pause \(0 A\)$/, "konec lze nastavit jen u pauzy (0 A)"],
+  [/^a pause can end at most 24 hours from now$/, "pauza může skončit nejpozději za 24 hodin"],
+  [/^the Pi's clock isn't synchronized \(NTP\) yet.*$/s,
+   "hodiny Pi ještě nejsou synchronizované (NTP), takže limit nemůže dostat spolehlivý čas vypršení; použije se, jakmile budou"],
+  [/^unknown charger$/, "neznámá nabíječka"],
+  [/^could not save: (.*)$/s, "nepodařilo se uložit: $1"],
+  [/^Start charging on plug-in$/, "Nabíjet po připojení auta"],
+  [/^Accept any RFID card while offline$/, "Přijmout bez Pi jakoukoli RFID kartu"],
+];
+function serverText(text) {
+  if (lang !== "cs" || !text) return text;
+  for (const [re, cs] of SERVER_CS) if (re.test(text)) return text.replace(re, cs);
+  return text;
+}
+
+const CS = {
+  // page
+  "Charger": "Nabíječka", "Connecting…": "Připojuji…", "Waiting for the Pi…": "Čekám na Pi…",
+  "Recent sessions": "Poslední nabíjení", "Charger configuration": "Nastavení nabíječky", "Close": "Zavřít",
+  "Settings stored in the charger. The ones that matter when the Pi is down come first. Saving sends the change straight to the charger.":
+    "Nastavení uložená v nabíječce. Ta, na kterých záleží, když Pi neběží, jsou první. Uložení pošle změnu rovnou do nabíječky.",
+  "Filter settings…": "Hledat nastavení…", "Filter settings": "Hledat nastavení", "Loading…": "Načítám…",
+  "Charger messages": "Zprávy nabíječky",
+  "What the charger and the Pi said to each other (OCPP), newest at the bottom. Open a message to see what it carried.":
+    "Co si nabíječka a Pi řekly (OCPP), nejnovější dole. Po rozbalení zprávy uvidíte její obsah.",
+  "Show meter readings": "Zobrazit odečty elektroměru", "Copy all": "Kopírovat vše", "Cancel": "Zrušit",
+  "Dismiss": "Zavřít",
+  // configuration help
+  "Cards in the charger's memory can start charging while the Pi is down.": "Karty uložené v nabíječce mohou spustit nabíjení, i když Pi neběží.",
+  "Any card can start charging while the Pi is down.": "Jakákoli karta může spustit nabíjení, i když Pi neběží.",
+  "Known cards start at once, without asking the Pi first.": "Známé karty spustí nabíjení hned, bez dotazu na Pi.",
+  "The charger remembers cards it has seen, so they work while the Pi is down.": "Nabíječka si pamatuje karty, které už viděla, takže fungují i bez Pi.",
+  "Seconds between meter readings while charging. 30–60 is a good value.": "Počet sekund mezi odečty elektroměru při nabíjení. Vhodná hodnota je 30–60.",
+  "What each meter reading includes.": "Co obsahuje každý odečet elektroměru.",
+  "Starts charging when the car is plugged in, without a card or the Pi. This is what keeps the car charging if the Pi dies.":
+    "Po připojení auta spustí nabíjení bez karty i bez Pi. Díky tomu auto nabíjí, i když Pi vypadne.",
+  // how sessions ended
+  "Stopped at the charger": "Ukončeno na nabíječce", "Stopped from here": "Ukončeno odsud", "Unplugged": "Odpojeno",
+  "Power cut": "Výpadek proudu", "Charger restarted": "Nabíječka se restartovala", "Charger reset": "Reset nabíječky",
+  "Card not accepted": "Karta nepřijata", "Emergency stop": "Nouzové zastavení", "Unlocked": "Odemčeno",
+  "Ended (no report from the charger)": "Ukončeno (nabíječka nic nehlásila)", "Ended": "Ukončeno",
+  // faults
+  "The cable lock isn't working.": "Zámek kabelu nefunguje.", "The charger can't talk to the car.": "Nabíječka se nedomluví s autem.",
+  "Earth fault: the charger cut the power for safety.": "Zemní spojení: nabíječka z bezpečnostních důvodů vypnula proud.",
+  "The charger is too hot.": "Nabíječka je přehřátá.", "Internal error in the charger.": "Vnitřní chyba nabíječky.",
+  "The car drew too much current.": "Auto odebíralo příliš velký proud.", "The mains voltage is too high.": "Napětí v síti je příliš vysoké.",
+  "The mains voltage is too low.": "Napětí v síti je příliš nízké.", "The charger's meter isn't working.": "Elektroměr nabíječky nefunguje.",
+  "The charger's power switch isn't working.": "Spínač nabíječky nefunguje.", "The card reader isn't working.": "Čtečka karet nefunguje.",
+  "The charger couldn't restart.": "Nabíječka se nedokázala restartovat.", "The charger's network signal is weak.": "Nabíječka má slabý signál sítě.",
+  "The charger reports an error.": "Nabíječka hlásí chybu.", "The charger reports an error ({code}).": "Nabíječka hlásí chybu ({code}).",
+  // time and errors
+  "Yesterday {time}": "Včera {time}",
+  "the Pi asks for the login again: reload the page": "Pi chce znovu přihlásit: obnovte stránku",
+  "the Pi doesn't allow that": "Pi to nepovoluje", "the Pi doesn't know this page": "Pi tuto stránku nezná",
+  "the server on the Pi had an error": "server na Pi měl chybu", "the server on the Pi isn't answering": "server na Pi neodpovídá",
+  "can't reach the Pi": "Pi není dostupné", "the Pi answered with error {status}": "Pi odpovědělo chybou {status}", "error {status}": "chyba {status}",
+  // status
+  "Stopping…": "Ukončuji…", "Waiting for the charger to end the session.": "Čekám, až nabíječka nabíjení ukončí.",
+  "Offline": "Offline", "Online": "Online", "Unknown": "Neznámý",
+  "Last heard from {when}. Nothing here is live.": "Naposledy se ozvala {when}. Nic tady není aktuální.",
+  "Disabled": "Vypnutá", "It won't charge until you enable it, even if the Pi dies.": "Nebude nabíjet, dokud ji nezapnete, ani když Pi vypadne.",
+  "Charging at {kw}": "Nabíjí {kw}", "Charging": "Nabíjí", "Paused until {time}": "Pozastaveno do {time}",
+  "Paused by you": "Pozastaveno vámi", "It won't charge until you resume.": "Nebude nabíjet, dokud nabíjení neobnovíte.",
+  "Held back by the charger": "Nabíječka nabíjení zdržuje",
+  "The car is plugged in, but the charger isn't giving it power right now.": "Auto je připojené, ale nabíječka mu teď nedává proud.",
+  "Car isn't taking power": "Auto si nebere proud", "It's full, or waiting for its own charging schedule.": "Je nabité, nebo čeká na svůj vlastní plán nabíjení.",
+  "Plugged in, about to start": "Připojeno, za chvíli začne",
+  "Waiting for a start: a card, the app, or Start charging below.": "Čeká na spuštění: kartou, aplikací nebo tlačítkem Spustit nabíjení níže.",
+  "Done, you can unplug": "Hotovo, můžete odpojit", "Ready": "Připraveno",
+  "No car plugged in. It starts charging when you plug in.": "Auto není připojené. Po připojení začne nabíjet.",
+  "No car plugged in.": "Auto není připojené.", "Reserved": "Rezervováno", "Unavailable": "Nedostupné",
+  "The charger won't charge on this connector.": "Na tomto konektoru nabíječka nenabíjí.", "Charger fault": "Porucha nabíječky",
+  "Waiting for the charger's status": "Čekám na stav nabíječky",
+  // the night answer
+  "Full by about {time}": "Plně nabito asi v {time}", "at {kw}": "při {kw}", "By {time}: about {pct} %": "Do {time}: asi {pct} %",
+  "By {time}: enough to fill even an empty battery": "Do {time}: stačí to i na prázdnou baterii",
+  "({cap} kWh by about {time} at {kw})": "({cap} kWh asi v {time} při {kw})",
+  "By {time}: about {kwh} kWh more": "Do {time}: asi o {kwh} kWh víc", "(≈ {pct} % of the battery) ": "(≈ {pct} % baterie) ",
+  "at {kw}, if the car takes it": "při {kw}, pokud si to auto vezme",
+  "Nothing more by {time}": "Do {time} už nic", "unless you resume": "pokud nabíjení neobnovíte",
+  "No charging tonight": "Dnes v noci se nenabíjí", "(it starts again at {time})": "(znovu začne v {time})",
+  "(the pause ends at {time})": "(pauza končí v {time})", "After the pause, ": "Po pauze ",
+  "it charges again from {time}": "nabíjí znovu od {time}",
+  "(how much isn't known yet: it hasn't been seen charging)": "(kolik, zatím není známo: nabíjení ještě nebylo vidět)",
+  "If it's still charging like this, ": "Pokud pořád nabíjí takto, ",
+  // status block
+  "This session": "Toto nabíjení", "Running for": "Nabíjí už", "Plugged in for": "Připojeno už", "Current": "Proud",
+  "{a} A on {n} phases": "{a} A na {n} fázích", "Current per phase": "Proud na fázích", "Battery": "Baterie",
+  "Stop session": "Ukončit nabíjení", "To hold off charging for a while, use Pause.": "Chcete-li nabíjení jen na chvíli odložit, použijte Pauzu.",
+  "Start charging": "Spustit nabíjení", "Enable charger": "Zapnout nabíječku",
+  "The charger will be disabled when this session ends, and then won't charge even if the Pi dies.":
+    "Nabíječka se po skončení tohoto nabíjení vypne a pak nebude nabíjet, ani když Pi vypadne.",
+  "Keep enabled": "Nechat zapnutou",
+  "You stopped the session at {time}. It won't charge again until it's started.": "Nabíjení jste ukončili v {time}. Znovu začne, až ho spustíte.",
+  "Start again": "Spustit znovu", "Last known: ": "Naposledy: ", "Connector {id}": "Konektor {id}",
+  // limit and pause
+  "In 1 h": "Za 1 h", "In 2 h": "Za 2 h", "Until {time}": "Do {time}", "Until I resume": "Dokud neobnovím",
+  "Pick a time.": "Vyberte čas.", "Until {time} today (in {dur}).": "Do {time} dnes (za {dur}).",
+  "Until {time} tomorrow (in {dur}).": "Do {time} zítra (za {dur}).", "Until you resume.": "Dokud nabíjení neobnovíte.",
+  "New: {a} A, not set yet": "Nový: {a} A, zatím nenastaveno", "New: {a} A, about {kw}, not set yet": "Nový: {a} A, asi {kw}, zatím nenastaveno",
+  "{a} A is about {kw}": "{a} A je asi {kw}",
+  "No limit": "Bez limitu", "The charger can use its own maximum.": "Nabíječka může jet na své maximum.",
+  "Paused, then back to {a} A": "Pozastaveno, pak zpět na {a} A", "Paused, then no limit": "Pozastaveno, pak bez limitu",
+  "Paused (was {a} A)": "Pozastaveno (bylo {a} A)",
+  "If the Pi stops, charging resumes within {m} min.": "Když se Pi zastaví, nabíjení se samo obnoví do {m} min.",
+  "This pause doesn't end on its own, even if the Pi stops.": "Tato pauza sama neskončí, ani když se Pi zastaví.",
+  "Limited to {a} A": "Omezeno na {a} A",
+  "If the Pi stops, full power returns within {m} min.": "Když se Pi zastaví, plný výkon se vrátí do {m} min.",
+  "This limit doesn't end on its own, even if the Pi stops.": "Tento limit sám neskončí, ani když se Pi zastaví.",
+  "The limit ran out at {time} and couldn't be renewed, so the charger is at full power. ":
+    "Limit vypršel v {time} a nepodařilo se ho obnovit, takže nabíječka jede na plný výkon. ",
+  "Not sent yet: waiting for the Pi's clock to be set. Until then the charger runs at full power.":
+    "Zatím neodesláno: čekám na nastavení hodin Pi. Do té doby nabíječka jede na plný výkon.",
+  "Not accepted by the charger yet. Until it is, the charger runs at full power.": "Nabíječka limit zatím nepřijala. Do té doby jede na plný výkon.",
+  "Couldn't renew it (retrying): {err}. ": "Nepodařilo se ho obnovit (zkouším znovu): {err}. ",
+  "Resume at {a} A": "Obnovit na {a} A", "Change pause…": "Změnit pauzu…", "Change limit": "Změnit limit", "Pause…": "Pauza…",
+  "New current limit": "Nový limit proudu", "Quick limits": "Rychlé limity", "Set limit to {a} A": "Nastavit limit {a} A",
+  "Remove limit…": "Zrušit limit…", "Pause until": "Pozastavit do", "Quick choices": "Rychlá volba",
+  "Then it goes back to {a} A.": "Pak se vrátí na {a} A.", "Then there's no limit.": "Pak poběží bez limitu.",
+  " If the Pi stops first, charging resumes within {m} min.": " Když se Pi zastaví dřív, nabíjení se obnoví do {m} min.",
+  "Save": "Uložit", "Pause|button": "Pozastavit", "Current limit": "Limit proudu",
+  // overnight safety
+  "Guide": "Návod", "set <code>{name}</code> in <code>{file}</code> and restart the server": "nastavte <code>{name}</code> v <code>{file}</code> a restartujte server",
+  "Not checked yet: the charger is offline.": "Zatím nezkontrolováno: nabíječka je offline.",
+  "Checking whether the charger charges without the Pi…": "Zjišťuji, jestli nabíječka nabíjí i bez Pi…",
+  "Couldn't read the charger's settings: {err}": "Nastavení nabíječky se nepodařilo přečíst: {err}",
+  "Starts charging when plugged in, even without the Pi": "Po připojení začne nabíjet i bez Pi",
+  "Won't start charging on plug-in without the Pi": "Bez Pi po připojení nezačne nabíjet",
+  "Turn on free charging or autostart in the charger's app.": "V aplikaci nabíječky zapněte volné nabíjení nebo autostart.",
+  "Couldn't tell whether it starts charging on plug-in without the Pi": "Nepodařilo se zjistit, jestli bez Pi po připojení začne nabíjet",
+  "Look for a free-charging or autostart mode in the charger's app, then do the 10-minute test.":
+    "Najděte v aplikaci nabíječky režim volného nabíjení nebo autostart a pak udělejte desetiminutový test.",
+  "Any RFID card works while the Pi is down": "Bez Pi funguje jakákoli RFID karta",
+  "RFID cards aren't needed while the Pi is down: it starts on plug-in": "Bez Pi nejsou RFID karty potřeba: nabíjení začne po připojení",
+  "Only cards the charger has seen recently work while the Pi is down": "Bez Pi fungují jen karty, které nabíječka nedávno viděla",
+  "RFID cards won't work while the Pi is down": "Bez Pi RFID karty nefungují",
+  "The charger is disabled, and that doesn't end if the Pi dies: it won't charge until it's enabled":
+    "Nabíječka je vypnutá a to se nezmění, ani když Pi vypadne: nebude nabíjet, dokud ji nezapnete",
+  "Enable it above. To stop charging for a while, use Pause: a pause ends on its own if the Pi stops.":
+    "Zapněte ji výše. Chcete-li nabíjení jen na chvíli zastavit, použijte Pauzu: ta sama skončí, když se Pi zastaví.",
+  "The charger will be disabled when this session ends, and then won't charge even if the Pi dies":
+    "Nabíječka se po skončení tohoto nabíjení vypne a pak nebude nabíjet, ani když Pi vypadne",
+  "Choose Keep enabled above if that's not what you want.": "Pokud to nechcete, zvolte výše Nechat zapnutou.",
+  "The charger's clock is {min} min fast, so limits end up to {min} min early":
+    "Hodiny nabíječky jdou o {min} min napřed, takže limity končí až o {min} min dřív",
+  "The charger's clock is {min} min slow, so limits last up to {min} min longer if the Pi dies":
+    "Hodiny nabíječky jdou o {min} min pozadu, takže když Pi vypadne, limity platí až o {min} min déle",
+  "The server corrects it at most once an hour. If this stays, turn on network time (NTP) in the charger.":
+    "Server je opravuje nejvýš jednou za hodinu. Pokud to přetrvá, zapněte v nabíječce síťový čas (NTP).",
+  "The {a} A limit ran out at {time}: the charger is at full power": "Limit {a} A vypršel v {time}: nabíječka jede na plný výkon",
+  "Renewing it fails: {err}": "Obnovení selhává: {err}", "unknown error": "neznámá chyba",
+  "The Pi's clock isn't set yet, so limits are on hold and the charger runs at full power":
+    "Hodiny Pi ještě nejsou nastavené, takže limity čekají a nabíječka jede na plný výkon",
+  "Check the Pi's internet connection, or run a time (NTP) server on your network.":
+    "Zkontrolujte připojení Pi k internetu, nebo spusťte časový (NTP) server ve své síti.",
+  "Another device on your network could pretend to be the charger": "Jiné zařízení ve vaší síti by se mohlo vydávat za nabíječku",
+  "Give the charger a password: {env}, and enter the same one in the charger.": "Chraňte nabíječku heslem: {env}. Stejné heslo pak zadejte v nabíječce.",
+  "Limits and pauses end on their own within {m} min if the Pi stops": "Když se Pi zastaví, limity a pauzy samy skončí do {m} min",
+  "(if it stopped now: by {time})": "(kdyby se zastavilo teď: do {time})",
+  "Limits never end on their own: a pause stays on if the Pi dies": "Limity samy nikdy neskončí: když Pi vypadne, pauza zůstane",
+  " (60 is a good value).": " (vhodná hodnota je 60).",
+  "You won't get a phone alert if the Pi goes down": "Když Pi vypadne, nedostanete upozornění na telefon",
+  "Create a free check at an uptime monitor such as healthchecks.io, then {env}.":
+    "Založte si bezplatnou kontrolu u služby, která hlídá dostupnost (například healthchecks.io), a pak {env}.",
+  "Uptime monitor not pinged yet": "Hlídací služba ještě nedostala ping",
+  "Uptime monitor ping failing: {err}": "Ping hlídací služby selhává: {err}", "the monitor answered with an error": "služba odpověděla chybou",
+  "Uptime monitor alerted: {x}": "Hlídací služba hlásí: {x}", "Phone alert is armed": "Upozornění na telefon je zapnuté",
+  "(last ping {time})": "(poslední ping {time})",
+  "Overnight safety needs attention · {n}": "Noční pojistka vyžaduje pozornost · {n}",
+  "Checking whether it charges without the Pi…": "Zjišťuji, jestli nabíjí i bez Pi…",
+  "All set: it charges even if the Pi dies": "Vše v pořádku: nabíjí, i když Pi vypadne",
+  "Charges even if the Pi dies": "Nabíjí, i když Pi vypadne", "Not confirmed that it charges without the Pi": "Není ověřeno, že nabíjí i bez Pi",
+  "OK": "V pořádku", "Suggestion": "Doporučení", "Problem": "Problém", "Pending": "Čeká", "Set aside": "Odloženo",
+  "(set aside)": "(odloženo)", "Not now": "Teď ne", "Show again": "Znovu zobrazit",
+  "Check the charger again": "Znovu zkontrolovat nabíječku", "Security": "Zabezpečení",
+  // more
+  "Disable charger…": "Vypnout nabíječku…", "More": "Další", "Troubleshooting": "Řešení potíží", "Refresh status": "Obnovit stav",
+  "Configuration…": "Nastavení…", "Charger messages…": "Zprávy nabíječky…", "Restart|heading": "Restart",
+  "Restart charger…": "Restartovat nabíječku…", "Hard reset…": "Tvrdý reset…", "Disable|heading": "Vypnutí",
+  "The charger will be disabled when this session ends, and then won't charge until you enable it again.":
+    "Nabíječka se po skončení tohoto nabíjení vypne a pak nebude nabíjet, dokud ji znovu nezapnete.",
+  "Stops all charging until you enable it again, even if the Pi dies. To hold charging off for a while, use Pause.":
+    "Zastaví veškeré nabíjení, dokud nabíječku znovu nezapnete, i když Pi vypadne. Chcete-li nabíjení jen na chvíli odložit, použijte Pauzu.",
+  "Night estimate": "Noční odhad",
+  "In the evening the status says what the car gets by {time}{battery}. Change the morning hour and the battery size with {a} and {b} in {file}.":
+    "Večer stav ukazuje, kolik auto dostane do {time}{battery}. Ranní hodinu a velikost baterie změníte pomocí {a} a {b} v {file}.",
+  ", for a {kwh} kWh battery": " pro baterii {kwh} kWh", "Firmware {fw}": "Firmware {fw}", " · Serial {s}": " · Sériové číslo {s}",
+  "Charger {id}": "Nabíječka {id}",
+  // sessions
+  "No sessions yet.": "Zatím žádné nabíjení.", "Started": "Začátek", "Charger|column": "Nabíječka", "Duration": "Délka",
+  "Energy": "Energie", "Result": "Výsledek", "In progress": "Probíhá",
+  "No charger has connected yet.": "Zatím se nepřipojila žádná nabíječka.",
+  "In your charger's settings, set the OCPP backend URL to {url}": "V nastavení nabíječky zadejte jako adresu OCPP serveru {url}",
+  "(OCPP 1.6J. Many chargers add their own ID to the end of the URL.)": "(OCPP 1.6J. Mnoho nabíječek si na konec adresy přidá vlastní ID.)",
+  // freshness and the Pi being unreachable
+  "Up to date": "Aktuální", "Updated {s} s ago": "Aktualizováno před {s} s", "Updated {time}": "Aktualizováno {time}", "Retrying…": "Zkouším znovu…",
+  "If the Pi itself is down, your car still charges: with the default settings, limits and pauses end on their own within an hour.":
+    "Pokud nefunguje samotné Pi, auto přesto nabíjí: s výchozím nastavením limity a pauzy samy skončí do hodiny.",
+  "If the Pi itself is down, limits and pauses stay as they were.": "Pokud nefunguje samotné Pi, limity a pauzy zůstanou, jak byly.",
+  "If the Pi itself is down, your car still charges: there's no limit to lift, the charger just carries on.":
+    "Pokud nefunguje samotné Pi, auto přesto nabíjí: žádný limit není nastavený, nabíječka prostě pokračuje.",
+  "If the Pi itself is down, your car still charges: the limit ended on its own at {time} and the charger went back to full power.":
+    "Pokud nefunguje samotné Pi, auto přesto nabíjí: limit sám skončil v {time} a nabíječka se vrátila na plný výkon.",
+  "If the Pi itself is down, your car still charges: limits and pauses end on their own {when} and the charger goes back to full power.":
+    "Pokud nefunguje samotné Pi, auto přesto nabíjí: limity a pauzy samy skončí {when} a nabíječka se vrátí na plný výkon.",
+  "by about {time}": "asi do {time}", "within {m} min": "do {m} min", " since {when}": " od {when}",
+  "The Pi asks for the login again": "Pi chce znovu přihlásit", "Reload the page to sign in.": "Obnovte stránku a přihlaste se.",
+  "Errors from the Pi{since}. Retrying…": "Chyby z Pi{since}. Zkouším znovu…",
+  "{msg}. It may be restarting. If this stays, the server's log on the Pi says why {cmd}.":
+    "{msg}. Možná se restartuje. Pokud to přetrvá, důvod najdete v logu serveru na Pi {cmd}.",
+  "No answer from the Pi{since}. Retrying…": "Pi neodpovídá{since}. Zkouším znovu…",
+  "If you're away from home, check that your phone is on your home Wi-Fi or Tailscale.":
+    "Pokud nejste doma, zkontrolujte, že je telefon připojený k domácí Wi-Fi nebo Tailscale.",
+  "Session stopped.": "Nabíjení ukončeno.",
+  "The charger accepted the stop, but the session is still running. Try again, or stop it at the charger.":
+    "Nabíječka ukončení přijala, ale nabíjení stále běží. Zkuste to znovu, nebo ho ukončete na nabíječce.",
+  "Nothing to show yet: this browser hasn't reached the Pi before.": "Zatím není co ukázat: tento prohlížeč se k Pi ještě nepřipojil.",
+  // the charger's answers
+  " Note: {x}.": " Poznámka: {x}.", " It happens when the current session ends.": " Stane se to po skončení probíhajícího nabíjení.",
+  " It takes effect after the charger restarts.": " Projeví se po restartu nabíječky.",
+  "{fail}: the charger refused.": "{fail}: nabíječka odmítla.", "{fail}: the charger doesn't support this.": "{fail}: nabíječka to nepodporuje.",
+  "{ok} (the charger answered {status})": "{ok} (nabíječka odpověděla {status})",
+  " Check your connection, then try again.": " Zkontrolujte připojení a zkuste to znovu.",
+  " Check that the charger is online, then try again.": " Zkontrolujte, že je nabíječka online, a zkuste to znovu.",
+  "Retry": "Zkusit znovu",
+  // actions
+  "Asked the charger to start charging": "Nabíječka dostala pokyn ke spuštění nabíjení", "Couldn't start charging": "Nabíjení se nepodařilo spustit",
+  "Is a car plugged in and ready?": "Je auto připojené a připravené?", "Couldn't stop the session": "Nabíjení se nepodařilo ukončit",
+  "Resumed at {a} A": "Obnoveno na {a} A", "Couldn't resume": "Nabíjení se nepodařilo obnovit",
+  "Limit set to {a} A": "Limit nastaven na {a} A", "Couldn't set the limit to {a} A": "Limit {a} A se nepodařilo nastavit",
+  "Pick a time to pause until.": "Vyberte, do kdy pozastavit.", "Paused until you resume": "Pozastaveno, dokud nabíjení neobnovíte",
+  " (or within {m} min if the Pi stops)": " (nebo do {m} min, když se Pi zastaví)", "Couldn't pause": "Nepodařilo se pozastavit",
+  "Remove the limit?": "Zrušit limit?", "Remove limit": "Zrušit limit",
+  "The charger can then draw its own maximum current. If the limit protects your main fuse, set a higher limit instead.":
+    "Nabíječka pak může odebírat svůj maximální proud. Pokud limit chrání váš hlavní jistič, nastavte raději vyšší limit.",
+  "Limit removed: the charger can use its own maximum": "Limit zrušen: nabíječka může jet na své maximum",
+  "Couldn't remove the limit": "Limit se nepodařilo zrušit", "The scheduled disable is cancelled": "Naplánované vypnutí je zrušeno",
+  "Couldn't cancel the disable": "Vypnutí se nepodařilo zrušit", "Charger enabled": "Nabíječka zapnuta",
+  "Couldn't enable the charger": "Nabíječku se nepodařilo zapnout", "Disable the charger?": "Vypnout nabíječku?", "Disable charger": "Vypnout nabíječku",
+  "It won't charge until it's enabled again, and that doesn't end if the Pi dies: it stays disabled.\n\nTo stop charging for a while, use Pause instead: a pause ends on its own if the Pi stops.":
+    "Nebude nabíjet, dokud ji znovu nezapnete, a to platí, i když Pi vypadne: zůstane vypnutá.\n\nChcete-li nabíjení jen na chvíli zastavit, použijte raději Pauzu: ta sama skončí, když se Pi zastaví.",
+  "Charger disabled": "Nabíječka vypnuta", "Couldn't disable the charger": "Nabíječku se nepodařilo vypnout",
+  "The charger will be disabled when the current session ends. You can cancel that until then.":
+    "Nabíječka se vypne po skončení probíhajícího nabíjení. Do té doby to můžete zrušit.",
+  "Asked the charger for its status": "Nabíječka dostala pokyn poslat svůj stav", "Couldn't refresh": "Stav se nepodařilo obnovit",
+  "Restart the charger?": "Restartovat nabíječku?", "Restart|action": "Restartovat", "A running session will be stopped.": "Probíhající nabíjení se ukončí.",
+  "The charger is restarting": "Nabíječka se restartuje", "Couldn't restart the charger": "Nabíječku se nepodařilo restartovat",
+  "Hard reset the charger?": "Tvrdě resetovat nabíječku?", "Hard reset": "Tvrdý reset",
+  "It's cut off and restarted at once, and a running session is stopped. Use this only if Restart doesn't help.":
+    "Nabíječka se okamžitě odpojí a znovu spustí a probíhající nabíjení se ukončí. Použijte jen tehdy, když nepomůže obyčejný restart.",
+  "The charger is being hard reset": "Nabíječka se tvrdě resetuje", "Couldn't reset the charger": "Nabíječku se nepodařilo resetovat",
+  "Checked the charger's settings": "Nastavení nabíječky zkontrolováno", "Couldn't check the charger's settings": "Nastavení nabíječky se nepodařilo zkontrolovat",
+  "Set aside. You can show it again any time.": "Odloženo. Kdykoli ho můžete znovu zobrazit.", "Shown again": "Znovu zobrazeno",
+  "Couldn't save that": "Nepodařilo se uložit", "Change a charger setting?": "Změnit nastavení nabíječky?", "Change it": "Změnit",
+  "{key} will be set to {value}.": "{key} se nastaví na {value}.", "Changed {key} to {value}": "{key} změněno na {value}",
+  "Couldn't change {key}": "{key} se nepodařilo změnit",
+  // configuration
+  "Couldn't load the configuration: {err}": "Nastavení se nepodařilo načíst: {err}", "No setting matches.": "Žádné nastavení neodpovídá.",
+  "Setting": "Nastavení", "Value": "Hodnota", "On": "Zapnuto", "Off": "Vypnuto", "(read-only)": "(jen ke čtení)",
+  "Recommended: On": "Doporučeno: Zapnuto", " · not saved": " · neuloženo",
+  "Turn off charging on plug-in?": "Vypnout nabíjení po připojení?", "Turn off {key}?": "Vypnout {key}?", "Turn it off": "Vypnout",
+  "If the Pi is down, the car won't start charging when it's plugged in. This is what keeps it charging overnight if the Pi dies.":
+    "Když Pi nefunguje, auto po připojení nezačne nabíjet. Právě díky tomu auto v noci nabíjí, i když Pi vypadne.",
+  "{help} With it off, that no longer works while the Pi is down.": "{help} Po vypnutí to bez Pi přestane fungovat.",
+  "Change this charger setting?": "Změnit toto nastavení nabíječky?", "Saved {key}": "{key} uloženo", "Couldn't save {key}": "{key} se nepodařilo uložit",
+  // messages
+  "Message": "Zpráva", "{name}: answer": "{name}: odpověď", "Answer": "Odpověď", "Call": "Volání", "{name}: error {code}": "{name}: chyba {code}",
+  "Pi": "Pi", "Charger|who": "Nabíječka", "Note": "Poznámka",
+  "No messages apart from meter readings.": "Žádné zprávy kromě odečtů elektroměru.", "No messages yet.": "Zatím žádné zprávy.",
+  "Couldn't load the messages: {err}": "Zprávy se nepodařilo načíst: {err}", "Couldn't copy the messages.": "Zprávy se nepodařilo zkopírovat.",
+  "Copied {n}": "Zkopírováno: {n}",
+};
+
 const README = "https://github.com/honza03210/pi-ocpp#";
 const ENV_FILE = "/etc/ocpp-server.env";
 // Configuration keys worth explaining: what they do and the value we recommend.
@@ -338,10 +656,10 @@ const FAULTS = {
   ReaderFailure: "The card reader isn't working.", ResetFailure: "The charger couldn't restart.",
   WeakSignal: "The charger's network signal is weak.", OtherError: "The charger reports an error.",
 };
-const fault = (code, info) => (FAULTS[code] || `The charger reports an error (${esc(code)}).`) +
+const fault = (code, info) => (FAULTS[code] ? t(FAULTS[code]) : t("The charger reports an error ({code}).", {code: esc(code)})) +
   (info ? ` <span class="muted">(${esc(code)}: ${esc(info)})</span>` : "");
 
-let state = null, lastOk = null, stale = false;
+let state = null, lastOk = null, stale = false, lastErr = null;
 let logFor = null;              // charger id shown in the messages dialog
 const draftLimit = {};          // charger id -> {value, base}: a slider value picked but not set
 const editing = {};             // charger id -> "limit" | "pause": which editor is open
@@ -364,20 +682,22 @@ function saveCache() { try { localStorage.setItem(CACHE, JSON.stringify(cache));
 // ---- helpers --------------------------------------------------------------------
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-// One kW format everywhere: one decimal under 10 kW ("6.9 kW"), whole above ("11 kW").
-const fmtKw = kw => (kw >= 9.95 ? kw.toFixed(0) : kw.toFixed(1)) + " kW";
+// A decimal comma in Czech.
+const num = x => lang === "cs" ? String(x).replace(".", ",") : String(x);
+// One kW format everywhere: one decimal under 10 kW ("6,9 kW"), whole above ("11 kW").
+const fmtKw = kw => num(kw >= 9.95 ? kw.toFixed(0) : kw.toFixed(1)) + " kW";
 const fmtKW = w => w == null ? "–" : fmtKw(w / 1000);
-const fmtKWh = wh => wh == null ? "–" : (wh / 1000).toFixed(2) + " kWh";
-// One time format everywhere: the locale's hours and minutes, no seconds.
-const fmtClock = t => t ? new Date(t).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"}) : "–";
+const fmtKWh = wh => wh == null ? "–" : num((wh / 1000).toFixed(2)) + " kWh";
+// One time format everywhere: hours and minutes, no seconds (24-hour in Czech).
+const fmtClock = x => x ? new Date(x).toLocaleTimeString(locale(), {hour: "numeric", minute: "2-digit"}) : "–";
 function fmtWhen(iso) {
   if (!iso) return "–";
   const d = new Date(iso), now = new Date();
   const day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const days = Math.round((day(now) - day(d)) / 864e5);
   if (days === 0) return fmtClock(iso);
-  if (days === 1) return "Yesterday " + fmtClock(iso);
-  return d.toLocaleDateString([], {day: "numeric", month: "short"}) + " " + fmtClock(iso);
+  if (days === 1) return t("Yesterday {time}", {time: fmtClock(iso)});
+  return d.toLocaleDateString(locale(), {day: "numeric", month: "short"}) + " " + fmtClock(iso);
 }
 function fmtDur(a, b) {
   if (!a) return "–";
@@ -390,7 +710,6 @@ function phases(c) {
   const v = Object.entries(c).sort().map(([, a]) => Math.round(a * 10) / 10);
   return v.length ? v : null;
 }
-const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const ICONS = {
   ok: '<path d="M4 12.5l5 5L20 6.5"/>',
   warn: '<path d="M12 3.5l9.5 16.5h-19z"/><path d="M12 10v4.5M12 17.6v.1"/>',
@@ -419,11 +738,13 @@ async function api(path, body) {
   let r;
   // location.origin never contains user:pass@, which fetch() would refuse.
   try { r = await fetch(new URL(path, location.origin), opt); }
-  catch { throw Object.assign(new Error("can't reach the Pi"), {network: true}); }
+  catch { throw Object.assign(new Error(t("can't reach the Pi")), {network: true}); }
+  const http = HTTP_TEXT[r.status] && t(HTTP_TEXT[r.status]);
   let data;
-  try { data = await r.json(); } catch { data = {ok: false, error: HTTP_TEXT[r.status] || `the Pi answered with error ${r.status}`}; }
-  if (!r.ok || data.ok === false)
-    throw Object.assign(new Error(data.error || HTTP_TEXT[r.status] || `error ${r.status}`), {status: r.status});
+  try { data = await r.json(); } catch { data = {ok: false, error: http || t("the Pi answered with error {status}", {status: r.status})}; }
+  if (!r.ok || data.ok === false)       // raw: the server's own (English) words
+    throw Object.assign(new Error(serverText(data.error) || http || t("error {status}", {status: r.status})),
+                        {status: r.status, raw: data.error || ""});
   return data;
 }
 
@@ -444,7 +765,7 @@ function toast(msg, {err = false, action = null, ms = 5000} = {}) {
   }
   if (err) {
     const b = document.createElement("button");
-    b.textContent = action ? "Close" : "Dismiss";
+    b.textContent = action ? t("Close") : t("Dismiss");
     b.addEventListener("click", close);
     el.append(b);
   } else {
@@ -501,26 +822,27 @@ const evening = () => { const h = new Date().getHours(); return h >= 18 || h < s
 function connectorStatus(c, k) {
   const m = k.meter || {}, s = k.session;
   if (s && stopping[`${c.id}:${k.id}`])
-    return {tone: "", head: "Stopping…", sub: "Waiting for the charger to end the session."};
-  if (!c.online) return {tone: "", head: "Offline", sub: `Last heard from ${fmtWhen(c.last_seen)}. Nothing here is live.`};
-  if (c.disabled) return {tone: "bad", head: "Disabled", sub: "It won't charge until you enable it, even if the Pi dies."};
+    return {tone: "", head: t("Stopping…"), sub: t("Waiting for the charger to end the session.")};
+  if (!c.online) return {tone: "", head: t("Offline"), sub: t("Last heard from {when}. Nothing here is live.", {when: fmtWhen(c.last_seen)})};
+  if (c.disabled) return {tone: "bad", head: t("Disabled"), sub: t("It won't charge until you enable it, even if the Pi dies.")};
   switch (k.status) {
-    case "Charging": return {tone: "run", head: m.power_w > 0 ? `Charging at ${fmtKW(m.power_w)}` : "Charging"};
+    // brief: the same without the power, so screen readers hear a change of state, not of kW
+    case "Charging": return {tone: "run", head: m.power_w > 0 ? t("Charging at {kw}", {kw: fmtKW(m.power_w)}) : t("Charging"), brief: t("Charging")};
     case "SuspendedEVSE":
       if (c.limit_a === 0) return c.pause_until
-        ? {tone: "warn", head: `Paused until ${fmtClock(c.pause_until)}`}
+        ? {tone: "warn", head: t("Paused until {time}", {time: fmtClock(c.pause_until)})}
         // In the evening the night line below says what this means for the morning.
-        : {tone: "warn", head: "Paused by you", sub: s && evening() ? "" : "It won't charge until you resume."};
-      return {tone: "warn", head: "Held back by the charger", sub: "The car is plugged in, but the charger isn't giving it power right now."};
-    case "SuspendedEV": return {tone: "ok", head: "Car isn't taking power", sub: "It's full, or waiting for its own charging schedule."};
-    case "Preparing": return {tone: "ok", head: "Plugged in, about to start", sub: s ? "" : "Waiting for a start: a card, the app, or Start charging below."};
-    case "Finishing": return {tone: "ok", head: "Done, you can unplug"};
-    case "Available": return {tone: "", head: "Ready", sub: c.safety?.autostart === "yes"
-      ? "No car plugged in. It starts charging when you plug in." : "No car plugged in."};
-    case "Reserved": return {tone: "", head: "Reserved"};
-    case "Unavailable": return {tone: "bad", head: "Unavailable", sub: "The charger won't charge on this connector."};
-    case "Faulted": return {tone: "bad", head: "Charger fault", sub: fault(k.error_code, k.info)};
-    default: return {tone: "", head: "Waiting for the charger's status"};
+        : {tone: "warn", head: t("Paused by you"), sub: s && evening() ? "" : t("It won't charge until you resume.")};
+      return {tone: "warn", head: t("Held back by the charger"), sub: t("The car is plugged in, but the charger isn't giving it power right now.")};
+    case "SuspendedEV": return {tone: "ok", head: t("Car isn't taking power"), sub: t("It's full, or waiting for its own charging schedule.")};
+    case "Preparing": return {tone: "ok", head: t("Plugged in, about to start"), sub: s ? "" : t("Waiting for a start: a card, the app, or Start charging below.")};
+    case "Finishing": return {tone: "ok", head: t("Done, you can unplug")};
+    case "Available": return {tone: "", head: t("Ready"), sub: c.safety?.autostart === "yes"
+      ? t("No car plugged in. It starts charging when you plug in.") : t("No car plugged in.")};
+    case "Reserved": return {tone: "", head: t("Reserved")};
+    case "Unavailable": return {tone: "bad", head: t("Unavailable"), sub: t("The charger won't charge on this connector.")};
+    case "Faulted": return {tone: "bad", head: t("Charger fault"), sub: fault(k.error_code, k.info)};
+    default: return {tone: "", head: t("Waiting for the charger's status")};
   }
 }
 
@@ -546,7 +868,7 @@ function morningTime() {
   if (by <= new Date()) by.setDate(by.getDate() + 1);
   return by;
 }
-const unbold = html => html.replace(/^<b>(\w)/, (_, ch) => "<b>" + ch.toLowerCase());
+const unbold = html => html.replace(/^<b>(\p{L})/u, (_, ch) => "<b>" + ch.toLowerCase());
 const plain = html => html.replace(/<[^>]+>/g, "");
 // Charging at kw from start: the morning outcome, as "<b>answer</b> <muted>detail</muted>".
 function estimate(c, k, kw, start) {
@@ -554,30 +876,34 @@ function estimate(c, k, kw, start) {
   const hours = Math.max(0, (by - start) / 36e5), at = h => fmtClock(start.getTime() + h * 36e5);
   if (cap && m.soc != null) {
     const toFull = cap * (100 - m.soc) / 100 / kw;
-    if (toFull <= hours) return `<b>Full by about ${at(toFull)}</b> <span class="muted">at ${fmtKw(kw)}</span>`;
-    return `<b>By ${morning}: about ${Math.round(m.soc + kw * hours / cap * 100)} %</b> <span class="muted">at ${fmtKw(kw)}</span>`;
+    const rate = `<span class="muted">${t("at {kw}", {kw: fmtKw(kw)})}</span>`;
+    if (toFull <= hours) return `<b>${t("Full by about {time}", {time: at(toFull)})}</b> ${rate}`;
+    return `<b>${t("By {time}: about {pct} %", {time: morning, pct: Math.round(m.soc + kw * hours / cap * 100)})}</b> ${rate}`;
   }
   const kwh = kw * hours;
   if (cap && kwh >= cap)
-    return `<b>By ${morning}: enough to fill even an empty battery</b> <span class="muted">(${cap} kWh by about ${at(cap / kw)} at ${fmtKw(kw)})</span>`;
-  return `<b>By ${morning}: about ${Math.round(kwh)} kWh more</b> <span class="muted">${
-    cap ? `(≈ ${Math.round(kwh / cap * 100)} % of the battery) ` : ""}at ${fmtKw(kw)}, if the car takes it</span>`;
+    return `<b>${t("By {time}: enough to fill even an empty battery", {time: morning})}</b> <span class="muted">${
+      t("({cap} kWh by about {time} at {kw})", {cap: num(cap), time: at(cap / kw), kw: fmtKw(kw)})}</span>`;
+  return `<b>${t("By {time}: about {kwh} kWh more", {time: morning, kwh: Math.round(kwh)})}</b> <span class="muted">${
+    cap ? t("(≈ {pct} % of the battery) ", {pct: Math.round(kwh / cap * 100)}) : ""}${t("at {kw}, if the car takes it", {kw: fmtKw(kw)})}</span>`;
 }
 // The outcome of a pause that ends at `end` (a Date, or null = until you resume).
 function pauseOutcome(c, k, end) {
   const by = morningTime(), morning = fmtClock(by);
-  if (!end) return {tone: "warn", html: `<b>Nothing more by ${morning}</b> <span class="muted">unless you resume</span>`};
-  if (Math.abs(end - by) < 6e4) return {tone: "warn", html: `<b>No charging tonight</b> <span class="muted">(it starts again at ${morning})</span>`};
-  if (end > by) return {tone: "warn", html: `<b>Nothing more by ${morning}</b> <span class="muted">(the pause ends at ${fmtClock(end)})</span>`};
+  const nothing = `<b>${t("Nothing more by {time}", {time: morning})}</b>`;
+  if (!end) return {tone: "warn", html: `${nothing} <span class="muted">${t("unless you resume")}</span>`};
+  if (Math.abs(end - by) < 6e4) return {tone: "warn", html: `<b>${t("No charging tonight")}</b> <span class="muted">${t("(it starts again at {time})", {time: morning})}</span>`};
+  if (end > by) return {tone: "warn", html: `${nothing} <span class="muted">${t("(the pause ends at {time})", {time: fmtClock(end)})}</span>`};
   const amps = c.limit_a > 0 ? c.limit_a : c.resume_a || state.limits.max_amps, kw = kwAt(c, amps);
-  if (!kw) return {tone: "", html: `After the pause, <b>it charges again from ${fmtClock(end)}</b> <span class="muted">(how much isn't known yet: it hasn't been seen charging)</span>`};
-  return {tone: "", html: "After the pause, " + unbold(estimate(c, k, kw, end))};
+  if (!kw) return {tone: "", html: `${t("After the pause, ")}<b>${t("it charges again from {time}", {time: fmtClock(end)})}</b> <span class="muted">${
+    t("(how much isn't known yet: it hasn't been seen charging)")}</span>`};
+  return {tone: "", html: t("After the pause, ") + unbold(estimate(c, k, kw, end))};
 }
 function nightAnswer(c, k) {
   const m = k.meter || {};
   if (!evening() || !k.session || stopping[`${c.id}:${k.id}`]) return null;
   if (stale) return k.status === "Charging" && m.power_w > 0
-    ? {tone: "stale", html: "If it's still charging like this, " + unbold(estimate(c, k, m.power_w / 1000, new Date()))} : null;
+    ? {tone: "stale", html: t("If it's still charging like this, ") + unbold(estimate(c, k, m.power_w / 1000, new Date()))} : null;
   if (k.status === "Charging" && m.power_w > 0) return {tone: "", html: estimate(c, k, m.power_w / 1000, new Date())};
   if (c.limit_a === 0) return pauseOutcome(c, k, c.pause_until ? new Date(c.pause_until) : null);
   return null;
@@ -597,13 +923,13 @@ function renderConnector(c, k, many) {
   const st = connectorStatus(c, k), s = k.session, m = k.meter || {};
   const facts = [];
   if (s) {
-    facts.push(["This session", fmtKWh(s.energy_wh)], [k.status === "Charging" ? "Running for" : "Plugged in for", fmtDur(s.start)]);
+    facts.push([t("This session"), fmtKWh(s.energy_wh)], [k.status === "Charging" ? t("Running for") : t("Plugged in for"), fmtDur(s.start)]);
     const amps = k.status === "Charging" ? phases(m.current_a) : null;
     if (amps && amps.some(a => a > 0)) facts.push(amps.length > 1 && amps.every(a => a === amps[0])
-      ? ["Current", `${amps[0]} A on ${amps.length} phases`]
-      : [amps.length > 1 ? "Current per phase" : "Current", amps.join(" · ") + " A"]);
+      ? [t("Current"), t("{a} A on {n} phases", {a: num(amps[0]), n: amps.length})]
+      : [amps.length > 1 ? t("Current per phase") : t("Current"), amps.map(num).join(" · ") + " A"]);
   }
-  if (m.soc != null) facts.push(["Battery", Math.round(m.soc) + " %"]);
+  if (m.soc != null) facts.push([t("Battery"), Math.round(m.soc) + " %"]);
   const err = k.error_code && k.error_code !== "NoError" && k.status !== "Faulted"
     ? `<p class="note bad"><span>${fault(k.error_code, k.info)}</span></p>` : "";
   const id = esc(c.id);
@@ -611,22 +937,22 @@ function renderConnector(c, k, many) {
   const stopped = stoppedHere(c, k);
   // Stop ends the session; Pause holds charging off and comes back by itself.
   const action = s
-    ? `<button data-act="stop" data-cid="${id}" data-conn="${k.id}" ${c.online && !stoppingNow ? "" : "disabled"}>Stop session</button>
-       ${c.limit_a !== 0 && !stoppingNow ? `<span class="aside">To hold off charging for a while, use Pause.</span>` : ""}`
+    ? `<button data-act="stop" data-cid="${id}" data-conn="${k.id}" ${c.online && !stoppingNow ? "" : "disabled"}>${t("Stop session")}</button>
+       ${c.limit_a !== 0 && !stoppingNow ? `<span class="aside">${t("To hold off charging for a while, use Pause.")}</span>` : ""}`
     : stopped ? ""
     : (c.online && !c.disabled && !["Faulted", "Unavailable"].includes(k.status)
       // Primary only when a car is plugged in; with none, the charger would refuse or wait.
-      ? `<button class="${k.status === "Available" ? "" : "primary"}" data-act="start" data-cid="${id}" data-conn="${k.id}">Start charging</button>` : "");
-  const enable = c.disabled && c.online ? `<button class="primary" data-act="enable" data-cid="${id}">Enable charger</button>` : "";
+      ? `<button class="${k.status === "Available" ? "" : "primary"}" data-act="start" data-cid="${id}" data-conn="${k.id}">${t("Start charging")}</button>` : "");
+  const enable = c.disabled && c.online ? `<button class="primary" data-act="enable" data-cid="${id}">${t("Enable charger")}</button>` : "";
   const pending = c.pending_disable
-    ? `<div class="note bad"><span>The charger will be disabled when this session ends, and then won't charge even if the Pi dies.</span>
-         <button data-act="enable" data-cid="${id}" data-label="cancel">Keep enabled</button></div>` : "";
+    ? `<div class="note bad"><span>${t("The charger will be disabled when this session ends, and then won't charge even if the Pi dies.")}</span>
+         <button data-act="enable" data-cid="${id}" data-label="cancel">${t("Keep enabled")}</button></div>` : "";
   const again = stopped
-    ? `<div class="note warn"><span>You stopped the session at ${fmtClock(stopped.stop_ts)}. It won't charge again until it's started.</span>
-         <button class="primary" data-act="start" data-cid="${id}" data-conn="${k.id}">Start again</button></div>` : "";
-  const head = (stale ? "Last known: " : "") + st.head;
+    ? `<div class="note warn"><span>${t("You stopped the session at {time}. It won't charge again until it's started.", {time: fmtClock(stopped.stop_ts)})}</span>
+         <button class="primary" data-act="start" data-cid="${id}" data-conn="${k.id}">${t("Start again")}</button></div>` : "";
+  const head = (stale ? t("Last known: ") : "") + st.head;
   return `<div class="status" data-key="conn-${k.id}">
-    ${many ? `<div class="conn-label">Connector ${k.id}</div>` : ""}
+    ${many ? `<div class="conn-label">${t("Connector {id}", {id: k.id})}</div>` : ""}
     <div class="headline"><span class="dot ${st.tone}" aria-hidden="true"></span><h3>${head}</h3></div>
     ${st.sub ? `<p class="sub ${st.tone === "bad" ? "bad" : ""}">${st.sub}</p>` : ""}
     ${nightRow(nightAnswer(c, k))}
@@ -648,29 +974,31 @@ const OPEN = "open";            // the "until you resume" choice
 // Quick choices for a pause: in 1 h, in 2 h, until the morning, until you resume.
 function pauseChoices() {
   const soon = h => { const t = new Date(Date.now() + h * 36e5); t.setMinutes(Math.ceil(t.getMinutes() / 15) * 15, 0, 0); return t; };
-  return [["In 1 h", hhmm(soon(1))], ["In 2 h", hhmm(soon(2))],
-          [`Until ${fmtClock(morningTime())}`, hhmm(morningTime())], ["Until I resume", OPEN]];
+  return [[t("In 1 h"), hhmm(soon(1))], [t("In 2 h"), hhmm(soon(2))],
+          [t("Until {time}", {time: fmtClock(morningTime())}), hhmm(morningTime())], [t("Until I resume"), OPEN]];
 }
 // A short pause by default, also in the evening: pausing the whole night is a choice.
 const defaultUntil = () => pauseChoices()[1][1];
 function untilEcho(c, value) {
-  if (!value) return {text: "Pick a time.", warn: false};
+  if (!value) return {text: t("Pick a time."), warn: false};
   const k = sessionConn(c);
   const end = value === OPEN ? null : nextOccurrence(value);
   let text = "";
   if (end) {
     const today = end.getDate() === new Date().getDate(), mins = Math.round((end - Date.now()) / 6e4);
-    text = `Until ${fmtClock(end)} ${today ? "today" : "tomorrow"} (in ${mins >= 60 ? `${Math.floor(mins / 60)} h ${mins % 60} min` : `${mins} min`}).`;
-  } else text = "Until you resume.";
+    const dur = mins >= 60 ? `${Math.floor(mins / 60)} h ${mins % 60} min` : `${mins} min`;
+    text = t(today ? "Until {time} today (in {dur})." : "Until {time} tomorrow (in {dur}).", {time: fmtClock(end), dur});
+  } else text = t("Until you resume.");
   if (!evening() || !k?.session) return {text, warn: false};
   const o = pauseOutcome(c, k, end);
   return {text: `${text} ${plain(o.html)}`, warn: o.tone === "warn"};
 }
-// What happens after a pause: the server goes back to the last limit above 0, or none.
-const afterPause = c => c.limit_a > 0 ? `${c.limit_a} A` : c.limit_a === 0 && c.resume_a ? `${c.resume_a} A` : "no limit";
+// What happens after a pause: the server goes back to the last limit above 0 (amps), or none (null).
+const afterPause = c => c.limit_a > 0 ? c.limit_a : c.limit_a === 0 && c.resume_a ? c.resume_a : null;
 function draftLine(c, v) {
-  const kw = kwAt(c, v), power = kw ? `, about ${fmtKw(kw)}` : "";
-  return v !== c.limit_a ? `New: ${v} A${power}, not set yet` : kw ? `${v} A is about ${fmtKw(kw)}` : "";
+  const kw = kwAt(c, v), vars = {a: v, kw: kw && fmtKw(kw)};
+  if (v !== c.limit_a) return t(kw ? "New: {a} A, about {kw}, not set yet" : "New: {a} A, not set yet", vars);
+  return kw ? t("{a} A is about {kw}", vars) : "";
 }
 // In the evening, what the drafted limit means for the morning.
 function draftMorning(c, v) {
@@ -689,34 +1017,36 @@ function renderLimit(c) {
   // The status block above says that it's paused and until when; this section says
   // what comes after, and what happens if the Pi stops.
   let now, cls = "", detail = "";
-  if (c.limit_a == null) { now = "No limit"; detail = "The charger can use its own maximum."; }
+  const after = afterPause(c), leaseErr = esc(serverText(c.lease_error || ""));
+  if (c.limit_a == null) { now = t("No limit"); detail = t("The charger can use its own maximum."); }
   else if (paused) {
-    now = c.pause_until ? `Paused, then back to ${afterPause(c)}` : `Paused (was ${resumeAmps(c)} A)`;
-    detail = mins ? `If the Pi stops, charging resumes within ${mins} min.` : "This pause doesn't end on its own, even if the Pi stops.";
+    now = !c.pause_until ? t("Paused (was {a} A)", {a: resumeAmps(c)})
+      : after ? t("Paused, then back to {a} A", {a: after}) : t("Paused, then no limit");
+    detail = mins ? t("If the Pi stops, charging resumes within {m} min.", {m: mins}) : t("This pause doesn't end on its own, even if the Pi stops.");
   } else {
-    now = `Limited to ${c.limit_a} A`;
-    detail = mins ? `If the Pi stops, full power returns within ${mins} min.` : "This limit doesn't end on its own, even if the Pi stops.";
+    now = t("Limited to {a} A", {a: c.limit_a});
+    detail = mins ? t("If the Pi stops, full power returns within {m} min.", {m: mins}) : t("This limit doesn't end on its own, even if the Pi stops.");
   }
   if (c.limit_state === "lapsed") {
     cls = "bad";
-    detail = `The limit ran out at ${fmtClock(c.limit_expires)} and couldn't be renewed, so the charger is at full power. ${esc(c.lease_error || "")}`;
+    detail = t("The limit ran out at {time} and couldn't be renewed, so the charger is at full power. ", {time: fmtClock(c.limit_expires)}) + leaseErr;
   } else if (c.limit_state === "pending") {
     cls = "warn";
     detail = fs.clock_synced === false
-      ? "Not sent yet: waiting for the Pi's clock to be set. Until then the charger runs at full power."
-      : "Not accepted by the charger yet. Until it is, the charger runs at full power.";
+      ? t("Not sent yet: waiting for the Pi's clock to be set. Until then the charger runs at full power.")
+      : t("Not accepted by the charger yet. Until it is, the charger runs at full power.");
   } else if (c.lease_error) {
     cls = "warn";
-    detail = `Couldn't renew it (retrying): ${esc(c.lease_error)}. ` + detail;
+    detail = t("Couldn't renew it (retrying): {err}. ", {err: leaseErr}) + detail;
   }
 
   // The buttons stay in place; the one whose editor is open is shown pressed.
   const toggle = (act, label, open) =>
     `<button data-act="${act}" data-cid="${id}" aria-expanded="${open}" aria-controls="editor-${id}" ${dis}>${label}</button>`;
   const buttons = `<div class="row-actions main">${paused
-    ? `<button class="primary" data-act="resume" data-cid="${id}" ${dis}>Resume at ${resumeAmps(c)} A</button>
-       ${toggle("pause-menu", "Change pause…", mode === "pause")}${toggle("edit", "Change limit", mode === "limit")}`
-    : `${toggle("edit", "Change limit", mode === "limit")}${toggle("pause-menu", "Pause…", mode === "pause")}`}</div>`;
+    ? `<button class="primary" data-act="resume" data-cid="${id}" ${dis}>${t("Resume at {a} A", {a: resumeAmps(c)})}</button>
+       ${toggle("pause-menu", t("Change pause…"), mode === "pause")}${toggle("edit", t("Change limit"), mode === "limit")}`
+    : `${toggle("edit", t("Change limit"), mode === "limit")}${toggle("pause-menu", t("Pause…"), mode === "pause")}`}</div>`;
 
   let editor = "";
   if (mode === "limit") {
@@ -725,19 +1055,19 @@ function renderLimit(c) {
     editor = `<div class="editor" id="editor-${id}">
       <div class="slider">
         <input type="range" min="${L.min_amps}" max="${L.max_amps}" step="1" value="${val}" data-slider="${id}"
-               aria-label="New current limit" aria-valuetext="${val} amps" aria-describedby="draft-${id}">
+               aria-label="${t("New current limit")}" aria-valuetext="${tn(val, "amp")}" aria-describedby="draft-${id}">
         <span class="amps" aria-hidden="true">${val} A</span>
       </div>
       <div class="draft" id="draft-${id}">${draftLine(c, val)}</div>
       <p class="hint" data-preview ${draftMorning(c, val) ? "" : "hidden"}>${draftMorning(c, val)}</p>
-      <div class="presets" role="group" aria-label="Quick limits">
+      <div class="presets" role="group" aria-label="${t("Quick limits")}">
         ${presets.map(a => `<button class="chip" data-act="preset" data-cid="${id}" data-amps="${a}" aria-pressed="${a === val}">${a} A</button>`).join("")}
       </div>
       <div class="row-actions">
-        <button class="primary" data-act="limit" data-cid="${id}" ${changed ? "" : "disabled"}>${paused ? `Resume at ${val} A` : `Set limit to ${val} A`}</button>
-        <button data-act="edit-close" data-cid="${id}">Cancel</button>
+        <button class="primary" data-act="limit" data-cid="${id}" ${changed ? "" : "disabled"}>${t(paused ? "Resume at {a} A" : "Set limit to {a} A", {a: val})}</button>
+        <button data-act="edit-close" data-cid="${id}">${t("Cancel")}</button>
         <span class="spacer"></span>
-        ${c.limit_a != null ? `<button class="quiet danger" data-act="clear-limit" data-cid="${id}">Remove limit…</button>` : ""}
+        ${c.limit_a != null ? `<button class="quiet danger" data-act="clear-limit" data-cid="${id}">${t("Remove limit…")}</button>` : ""}
       </div>
     </div>`;
   } else if (mode === "pause") {
@@ -745,22 +1075,23 @@ function renderLimit(c) {
     const echo = untilEcho(c, value);
     editor = `<div class="editor" id="editor-${id}">
       <div class="until">
-        <label for="until-${id}">Pause until</label>
+        <label for="until-${id}">${t("Pause until")}</label>
         <input type="time" id="until-${id}" value="${value === OPEN ? "" : value}" data-until="${id}" aria-describedby="until-echo-${id}">
       </div>
-      <div class="presets" role="group" aria-label="Quick choices">
+      <div class="presets" role="group" aria-label="${t("Quick choices")}">
         ${pauseChoices().map(([label, t]) => `<button class="chip" data-act="until-preset" data-cid="${id}" data-time="${t}" aria-pressed="${t === value}">${label}</button>`).join("")}
       </div>
       <div class="draft ${echo.warn ? "warn" : ""}" id="until-echo-${id}">${esc(echo.text)}</div>
-      <p class="hint">Then it goes back to ${afterPause(c)}.${mins ? ` If the Pi stops first, charging resumes within ${mins} min.` : ""}</p>
+      <p class="hint">${after ? t("Then it goes back to {a} A.", {a: after}) : t("Then there's no limit.")}${
+        mins ? t(" If the Pi stops first, charging resumes within {m} min.", {m: mins}) : ""}</p>
       <div class="row-actions">
-        <button class="primary" data-act="pause-until" data-cid="${id}">${paused ? "Save" : "Pause"}</button>
-        <button data-act="edit-close" data-cid="${id}">Cancel</button>
+        <button class="primary" data-act="pause-until" data-cid="${id}">${paused ? t("Save") : t("Pause|button")}</button>
+        <button data-act="edit-close" data-cid="${id}">${t("Cancel")}</button>
       </div>
     </div>`;
   }
   return `<div class="section" data-key="limit">
-    <h4>Current limit</h4>
+    <h4>${t("Current limit")}</h4>
     <div class="limit-now ${cls}">${now}</div>
     ${detail ? `<div class="lease">${detail}</div>` : ""}
     ${buttons}${editor}
@@ -771,133 +1102,133 @@ function renderLimit(c) {
 function renderSafety(c) {
   const s = c.safety, fs = state.failsafe, rows = [], id = esc(c.id);
   const dismissed = new Set(fs.dismissed || []);
-  const how = (html, anchor) => `<div class="how">${html}${anchor ? ` <a href="${README}${anchor}" target="_blank" rel="noopener">Guide</a>` : ""}</div>`;
-  const env = name => `set <code>${name}</code> in <code>${ENV_FILE}</code> and restart the server`;
+  const how = (html, anchor) => `<div class="how">${html}${anchor ? ` <a href="${README}${anchor}" target="_blank" rel="noopener">${t("Guide")}</a>` : ""}</div>`;
+  const env = name => t("set <code>{name}</code> in <code>{file}</code> and restart the server", {name, file: ENV_FILE});
   const add = (level, text, fix = "", key = null, group = "night") => rows.push({level, text, fix, key, group});
   const charges = s && !s.error && s.autostart === "yes";
-  if (!c.online && !s) add("pending", "Not checked yet: the charger is offline.");
-  else if (!s) add("pending", "Checking whether the charger charges without the Pi…");
-  else if (s.error) add("warn", `Couldn't read the charger's settings: ${esc(s.error)}`);
-  else if (charges) add("ok", "Starts charging when plugged in, even without the Pi");
-  else if (s.autostart === "no") add("bad", "Won't start charging on plug-in without the Pi",
-    s.fixes?.length ? "" : how("Turn on free charging or autostart in the charger's app.", "4-overnight-failsafe-the-car-gets-charged-even-if-the-pi-dies"));
-  else add("warn", "Couldn't tell whether it starts charging on plug-in without the Pi",
-    how("Look for a free-charging or autostart mode in the charger's app, then do the 10-minute test.", "test-it-once-with-your-real-charger-10-minutes"));
+  if (!c.online && !s) add("pending", t("Not checked yet: the charger is offline."));
+  else if (!s) add("pending", t("Checking whether the charger charges without the Pi…"));
+  else if (s.error) add("warn", t("Couldn't read the charger's settings: {err}", {err: esc(serverText(s.error))}));
+  else if (charges) add("ok", t("Starts charging when plugged in, even without the Pi"));
+  else if (s.autostart === "no") add("bad", t("Won't start charging on plug-in without the Pi"),
+    s.fixes?.length ? "" : how(t("Turn on free charging or autostart in the charger's app."), "4-overnight-failsafe-the-car-gets-charged-even-if-the-pi-dies"));
+  else add("warn", t("Couldn't tell whether it starts charging on plug-in without the Pi"),
+    how(t("Look for a free-charging or autostart mode in the charger's app, then do the 10-minute test."), "test-it-once-with-your-real-charger-10-minutes"));
   if (s && s.offline_rfid != null) {
-    if (s.offline_rfid === "any") add("ok", "Any RFID card works while the Pi is down");
-    else if (charges) add("ok", "RFID cards aren't needed while the Pi is down: it starts on plug-in");
-    else add("warn", s.offline_rfid === "cached" ? "Only cards the charger has seen recently work while the Pi is down"
-                                                  : "RFID cards won't work while the Pi is down", "", "rfid");
+    if (s.offline_rfid === "any") add("ok", t("Any RFID card works while the Pi is down"));
+    else if (charges) add("ok", t("RFID cards aren't needed while the Pi is down: it starts on plug-in"));
+    else add("warn", s.offline_rfid === "cached" ? t("Only cards the charger has seen recently work while the Pi is down")
+                                                  : t("RFID cards won't work while the Pi is down"), "", "rfid");
   }
   if (c.disabled)
-    add("bad", "The charger is disabled, and that doesn't end if the Pi dies: it won't charge until it's enabled",
-      how("Enable it above. To stop charging for a while, use Pause: a pause ends on its own if the Pi stops."));
+    add("bad", t("The charger is disabled, and that doesn't end if the Pi dies: it won't charge until it's enabled"),
+      how(t("Enable it above. To stop charging for a while, use Pause: a pause ends on its own if the Pi stops.")));
   else if (c.pending_disable)
-    add("bad", "The charger will be disabled when this session ends, and then won't charge even if the Pi dies",
-      how("Choose Keep enabled above if that's not what you want."));
+    add("bad", t("The charger will be disabled when this session ends, and then won't charge even if the Pi dies"),
+      how(t("Choose Keep enabled above if that's not what you want.")));
   if (c.clock_skew != null && Math.abs(c.clock_skew) > 120) {
     const min = Math.round(Math.abs(c.clock_skew) / 60);
     add("warn", c.clock_skew > 0
-      ? `The charger's clock is ${min} min fast, so limits end up to ${min} min early`
-      : `The charger's clock is ${min} min slow, so limits last up to ${min} min longer if the Pi dies`,
-      how("The server corrects it at most once an hour. If this stays, turn on network time (NTP) in the charger."));
+      ? t("The charger's clock is {min} min fast, so limits end up to {min} min early", {min})
+      : t("The charger's clock is {min} min slow, so limits last up to {min} min longer if the Pi dies", {min}),
+      how(t("The server corrects it at most once an hour. If this stays, turn on network time (NTP) in the charger.")));
   }
   if (c.limit_state === "lapsed")
-    add("bad", `The ${c.limit_a} A limit ran out at ${fmtClock(c.limit_expires)}: the charger is at full power`,
-      how(`Renewing it fails: ${esc(c.lease_error || "unknown error")}`));
+    add("bad", t("The {a} A limit ran out at {time}: the charger is at full power", {a: c.limit_a, time: fmtClock(c.limit_expires)}),
+      how(t("Renewing it fails: {err}", {err: esc(serverText(c.lease_error) || t("unknown error"))})));
   if (fs.clock_synced === false)
-    add("bad", "The Pi's clock isn't set yet, so limits are on hold and the charger runs at full power",
-      how("Check the Pi's internet connection, or run a time (NTP) server on your network.", "4-overnight-failsafe-the-car-gets-charged-even-if-the-pi-dies"));
+    add("bad", t("The Pi's clock isn't set yet, so limits are on hold and the charger runs at full power"),
+      how(t("Check the Pi's internet connection, or run a time (NTP) server on your network."), "4-overnight-failsafe-the-car-gets-charged-even-if-the-pi-dies"));
   if (!fs.charger_auth)
-    add("warn", "Another device on your network could pretend to be the charger",
-      how(`Give the charger a password: ${env("OCPP_CHARGER_PASSWORD")}, and enter the same one in the charger.`, "settings-etcocpp-serverenv"), "auth", "security");
+    add("warn", t("Another device on your network could pretend to be the charger"),
+      how(t("Give the charger a password: {env}, and enter the same one in the charger.", {env: env("OCPP_CHARGER_PASSWORD")}), "settings-etcocpp-serverenv"), "auth", "security");
   if (fs.lease_minutes > 0)
-    add("ok", `Limits and pauses end on their own within ${fs.lease_minutes} min if the Pi stops${
-      c.limit_expires && c.limit_a != null ? ` <span class="muted">(if it stopped now: by ${fmtClock(c.limit_expires)})</span>` : ""}`);
-  else add("bad", "Limits never end on their own: a pause stays on if the Pi dies",
-    how(env("LIMIT_LEASE_MINUTES") + " (60 is a good value).", "settings-etcocpp-serverenv"));
+    add("ok", t("Limits and pauses end on their own within {m} min if the Pi stops", {m: fs.lease_minutes}) + (
+      c.limit_expires && c.limit_a != null ? ` <span class="muted">${t("(if it stopped now: by {time})", {time: fmtClock(c.limit_expires)})}</span>` : ""));
+  else add("bad", t("Limits never end on their own: a pause stays on if the Pi dies"),
+    how(env("LIMIT_LEASE_MINUTES") + t(" (60 is a good value)."), "settings-etcocpp-serverenv"));
   const h = fs.health;
-  if (!h.configured) add("warn", "You won't get a phone alert if the Pi goes down",
-    how(`Create a free check at an uptime monitor such as healthchecks.io, then ${env("HEALTHCHECK_URL")}.`, "settings-etcocpp-serverenv"), "health");
-  else if (!h.last_ping) add("pending", "Uptime monitor not pinged yet");
-  else if (!h.ok) add("warn", `Uptime monitor ping failing: ${esc(h.error || "the monitor answered with an error")}`);
-  else if (h.reported !== "ok") add("warn", `Uptime monitor alerted: ${esc(h.reported)}`);
-  else add("ok", `Phone alert is armed <span class="muted">(last ping ${fmtClock(h.last_ping)})</span>`);
+  if (!h.configured) add("warn", t("You won't get a phone alert if the Pi goes down"),
+    how(t("Create a free check at an uptime monitor such as healthchecks.io, then {env}.", {env: env("HEALTHCHECK_URL")}), "settings-etcocpp-serverenv"), "health");
+  else if (!h.last_ping) add("pending", t("Uptime monitor not pinged yet"));
+  else if (!h.ok) add("warn", t("Uptime monitor ping failing: {err}", {err: esc(h.error || t("the monitor answered with an error"))}));
+  else if (h.reported !== "ok") add("warn", t("Uptime monitor alerted: {x}", {x: esc(h.reported)}));
+  else add("ok", `${t("Phone alert is armed")} <span class="muted">${t("(last ping {time})", {time: fmtClock(h.last_ping)})}</span>`);
 
   for (const r of rows) if (r.key && dismissed.has(r.key) && r.level === "warn") r.level = "dismissed";
   const nBad = rows.filter(r => r.level === "bad").length;
   const nWarn = rows.filter(r => r.level === "warn" && r.group !== "security").length;
   const nSec = rows.filter(r => r.level === "warn" && r.group === "security").length;
   let tone, lead, text;
-  if (nBad) { tone = "bad"; lead = icon("bad"); text = `Overnight safety needs attention · ${plural(nBad, "problem", "problems")}`; }
-  else if (!s && c.online) { tone = "calm"; lead = icon("pending"); text = "Checking whether it charges without the Pi…"; }
-  else if (charges && !nWarn && !nSec) { tone = "ok"; lead = icon("ok"); text = "All set: it charges even if the Pi dies"; }
-  else if (charges) { tone = "calm"; lead = icon("ok"); text = ["Charges even if the Pi dies",
-    nWarn && plural(nWarn, "suggestion", "suggestions"), nSec && plural(nSec, "security tip", "security tips")].filter(Boolean).join(" · "); }
-  else { tone = "warn"; lead = icon("warn"); text = `Not confirmed that it charges without the Pi${nWarn > 1 ? ` · ${plural(nWarn - 1, "more suggestion", "more suggestions")}` : ""}`; }
+  if (nBad) { tone = "bad"; lead = icon("bad"); text = t("Overnight safety needs attention · {n}", {n: tn(nBad, "problem")}); }
+  else if (!s && c.online) { tone = "calm"; lead = icon("pending"); text = t("Checking whether it charges without the Pi…"); }
+  else if (charges && !nWarn && !nSec) { tone = "ok"; lead = icon("ok"); text = t("All set: it charges even if the Pi dies"); }
+  else if (charges) { tone = "calm"; lead = icon("ok"); text = [t("Charges even if the Pi dies"),
+    nWarn && tn(nWarn, "suggestion"), nSec && tn(nSec, "security tip")].filter(Boolean).join(" · "); }
+  else { tone = "warn"; lead = icon("warn"); text = t("Not confirmed that it charges without the Pi") + (nWarn > 1 ? ` · ${tn(nWarn - 1, "more suggestion")}` : ""); }
   const open = safetyOpen[c.id] ?? tone === "bad";
-  const labels = {ok: "OK", warn: "Suggestion", bad: "Problem", pending: "Pending", dismissed: "Set aside"};
+  const labels = {ok: t("OK"), warn: t("Suggestion"), bad: t("Problem"), pending: t("Pending"), dismissed: t("Set aside")};
   // Worst first; the security item under its own heading.
   const order = {bad: 0, warn: 1, pending: 2, ok: 3, dismissed: 4};
   rows.sort((a, b) => order[a.level] - order[b.level]);
-  const item = r => `<li class="${r.level}">${icon(r.level, labels[r.level])}<div>${r.text}${r.level === "dismissed" ? ` <span class="muted">(set aside)</span>` : r.fix}
-      ${r.key && r.level === "warn" ? `<div><button class="quiet" data-act="dismiss" data-item="${r.key}">Not now</button></div>` : ""}
-      ${r.level === "dismissed" ? `<div><button class="quiet" data-act="undismiss" data-item="${r.key}">Show again</button></div>` : ""}</div></li>`;
+  const item = r => `<li class="${r.level}">${icon(r.level, labels[r.level])}<div>${r.text}${r.level === "dismissed" ? ` <span class="muted">${t("(set aside)")}</span>` : r.fix}
+      ${r.key && r.level === "warn" ? `<div><button class="quiet" data-act="dismiss" data-item="${r.key}">${t("Not now")}</button></div>` : ""}
+      ${r.level === "dismissed" ? `<div><button class="quiet" data-act="undismiss" data-item="${r.key}">${t("Show again")}</button></div>` : ""}</div></li>`;
   const security = rows.filter(r => r.group === "security");
   // What needs you first; the passing checks fold into one line.
   const todo = rows.filter(r => r.group !== "security" && r.level !== "ok");
   const passes = rows.filter(r => r.group !== "security" && r.level === "ok");
   const fixes = (s?.fixes || []).map(f =>
-    `<button class="primary" data-act="fix" data-cid="${id}" data-key="${esc(f.key)}" data-value="${esc(f.value)}" ${c.online ? "" : "disabled"}>${esc(f.label)}</button>`).join("");
+    `<button class="primary" data-act="fix" data-cid="${id}" data-key="${esc(f.key)}" data-value="${esc(f.value)}" ${c.online ? "" : "disabled"}>${esc(serverText(f.label))}</button>`).join("");
   return `<details class="section safety ${tone}" data-safety="${id}" data-key="safety" ${open ? "open" : ""}>
     <summary><span class="lead">${lead}</span><span role="heading" aria-level="4">${text}</span>${chev}</summary>
     ${todo.length ? `<ul>${todo.map(item).join("")}</ul>` : ""}
     ${passes.length ? `<details class="passes" data-passes="${id}" ${passesOpen.has(c.id) ? "open" : ""}>
-      <summary>${icon("ok")}<span>${plural(passes.length, "check passes", "checks pass")}</span>${chev}</summary>
+      <summary>${icon("ok")}<span>${tn(passes.length, "check passes")}</span>${chev}</summary>
       <ul>${passes.map(item).join("")}</ul></details>` : ""}
-    <div class="row-actions">${fixes}<button data-act="safety-check" data-cid="${id}" ${c.online ? "" : "disabled"}>Check the charger again</button></div>
-    ${security.length ? `<h5>Security</h5><ul>${security.map(item).join("")}</ul>` : ""}
+    <div class="row-actions">${fixes}<button data-act="safety-check" data-cid="${id}" ${c.online ? "" : "disabled"}>${t("Check the charger again")}</button></div>
+    ${security.length ? `<h5>${t("Security")}</h5><ul>${security.map(item).join("")}</ul>` : ""}
   </details>`;
 }
 
 function renderMore(c) {
   const dis = c.online ? "" : "disabled", id = esc(c.id);
   const availability = c.pending_disable
-    ? `<button data-act="enable" data-cid="${id}" data-label="cancel" ${dis}>Keep enabled</button>`
+    ? `<button data-act="enable" data-cid="${id}" data-label="cancel" ${dis}>${t("Keep enabled")}</button>`
     : c.disabled
-      ? `<button class="primary" data-act="enable" data-cid="${id}" ${dis}>Enable charger</button>`
-      : `<button class="danger" data-act="disable" data-cid="${id}" ${dis}>Disable charger…</button>`;
+      ? `<button class="primary" data-act="enable" data-cid="${id}" ${dis}>${t("Enable charger")}</button>`
+      : `<button class="danger" data-act="disable" data-cid="${id}" ${dis}>${t("Disable charger…")}</button>`;
   return `<details class="section more" data-more="${id}" data-key="more" ${openMore.has(c.id) ? "open" : ""}>
-    <summary><span role="heading" aria-level="4">More</span>${chev}</summary>
-    <div class="group"><h4>Troubleshooting</h4><div class="row">
-      <button data-act="refresh" data-cid="${id}" ${dis}>Refresh status</button>
-      <button data-act="config" data-cid="${id}" ${dis}>Configuration…</button>
-      <button data-act="log" data-cid="${id}">Charger messages…</button>
+    <summary><span role="heading" aria-level="4">${t("More")}</span>${chev}</summary>
+    <div class="group"><h4>${t("Troubleshooting")}</h4><div class="row">
+      <button data-act="refresh" data-cid="${id}" ${dis}>${t("Refresh status")}</button>
+      <button data-act="config" data-cid="${id}" ${dis}>${t("Configuration…")}</button>
+      <button data-act="log" data-cid="${id}">${t("Charger messages…")}</button>
     </div></div>
-    <div class="group"><h4>Restart</h4><div class="row">
-      <button data-act="reset-soft" data-cid="${id}" ${dis}>Restart charger…</button>
-      <button class="quiet" data-act="reset-hard" data-cid="${id}" ${dis}>Hard reset…</button>
+    <div class="group"><h4>${t("Restart|heading")}</h4><div class="row">
+      <button data-act="reset-soft" data-cid="${id}" ${dis}>${t("Restart charger…")}</button>
+      <button class="quiet" data-act="reset-hard" data-cid="${id}" ${dis}>${t("Hard reset…")}</button>
     </div></div>
-    <div class="group"><h4>Disable</h4>
+    <div class="group"><h4>${t("Disable|heading")}</h4>
       <p class="hint" style="margin:0 0 8px">${c.pending_disable
-        ? "The charger will be disabled when this session ends, and then won't charge until you enable it again."
-        : "Stops all charging until you enable it again, even if the Pi dies. To hold charging off for a while, use Pause."}</p>
+        ? t("The charger will be disabled when this session ends, and then won't charge until you enable it again.")
+        : t("Stops all charging until you enable it again, even if the Pi dies. To hold charging off for a while, use Pause.")}</p>
       <div class="row">${availability}</div>
     </div>
-    <div class="group"><h4>Night estimate</h4>
-      <p class="hint" style="margin:0">In the evening the status says what the car gets by ${fmtClock(morningTime())}${
-        state.display.battery_kwh ? `, for a ${state.display.battery_kwh} kWh battery` : ""}. Change the morning hour and the
-        battery size with <code>MORNING_HOUR</code> and <code>BATTERY_KWH</code> in <code>${ENV_FILE}</code>.</p>
+    <div class="group"><h4>${t("Night estimate")}</h4>
+      <p class="hint" style="margin:0">${t("In the evening the status says what the car gets by {time}{battery}. Change the morning hour and the battery size with {a} and {b} in {file}.", {
+        time: fmtClock(morningTime()), file: `<code>${ENV_FILE}</code>`, a: "<code>MORNING_HOUR</code>", b: "<code>BATTERY_KWH</code>",
+        battery: state.display.battery_kwh ? t(", for a {kwh} kWh battery", {kwh: num(state.display.battery_kwh)}) : ""})}</p>
     </div>
-    ${c.info.firmware ? `<p class="fw">Firmware ${esc(c.info.firmware)}${c.info.serial ? " · Serial " + esc(c.info.serial) : ""}</p>` : ""}
+    ${c.info.firmware ? `<p class="fw">${t("Firmware {fw}", {fw: esc(c.info.firmware)})}${c.info.serial ? t(" · Serial {s}", {s: esc(c.info.serial)}) : ""}</p>` : ""}
   </details>`;
 }
 
 function renderCharger(c) {
   const name = c.info.vendor ? `${esc(c.info.vendor)} ${esc(c.info.model)}` : "";
   const many = c.connectors.length > 1;
-  const tag = stale ? ["", "Unknown"] : c.online ? ["on", "Online"] : ["", "Offline"];
-  return `<section class="card" data-key="charger-${esc(c.id)}" aria-label="Charger ${esc(c.id)}">
+  const tag = stale ? ["", t("Unknown")] : c.online ? ["on", t("Online")] : ["", t("Offline")];
+  return `<section class="card" data-key="charger-${esc(c.id)}" aria-label="${t("Charger {id}", {id: esc(c.id)})}">
     <div class="ch-head">
       <div class="ch-name"><h2>${esc(c.id)}</h2>${name ? `<span>${name}</span>` : ""}</div>
       <span class="tag ${tag[0]}">${tag[1]}</span>
@@ -910,16 +1241,17 @@ function renderCharger(c) {
 }
 
 function renderSessions(sessions) {
-  if (!sessions.length) return `<p class="muted" style="margin:0">No sessions yet.</p>`;
+  if (!sessions.length) return `<p class="muted" style="margin:0">${t("No sessions yet.")}</p>`;
   const many = new Set(sessions.map(s => s.charger_id)).size > 1;
   const live = {};
   for (const c of state.chargers) for (const k of c.connectors)
     if (k.session) live[k.session.transaction_id] = k.session.energy_wh;
-  return `<table><thead><tr><th>Started</th>${many ? "<th>Charger</th>" : ""}<th class="num">Duration</th><th class="num">Energy</th><th>Result</th></tr></thead><tbody>
+  return `<table><thead><tr><th>${t("Started")}</th>${many ? `<th>${t("Charger|column")}</th>` : ""}<th class="num">${t("Duration")}</th><th class="num">${t("Energy")}</th><th>${t("Result")}</th></tr></thead><tbody>
     ${sessions.map(s => {
       const running = !s.stop_ts;
       const energy = running ? (s.id in live ? fmtKWh(live[s.id]) : "–") : fmtKWh(s.energy_wh);
-      const result = running ? `<span class="live">In progress</span>` : (STOP_REASONS[s.stop_reason] || esc(s.stop_reason) || "Ended");
+      const result = running ? `<span class="live">${t("In progress")}</span>`
+        : STOP_REASONS[s.stop_reason] ? t(STOP_REASONS[s.stop_reason]) : esc(s.stop_reason) || t("Ended");
       return `<tr><td class="nowrap">${fmtWhen(s.start_ts)}</td>${many ? `<td>${esc(s.charger_id)}</td>` : ""}
         <td class="num nowrap">${fmtDur(s.start_ts, s.stop_ts)}</td><td class="num nowrap">${energy}</td><td class="muted">${result}</td></tr>`;
     }).join("")}
@@ -934,9 +1266,9 @@ function render() {
   if (!dragging && !box.querySelector("button[data-busy]")) {
     morph(box, state.chargers.length
       ? state.chargers.map(renderCharger).join("")
-      : `<div class="card empty">No charger has connected yet.<br><br>
-         In your charger's settings, set the OCPP backend URL to <code>ws://${esc(location.hostname)}:9000/</code><br>
-         <span class="muted">(OCPP 1.6J. Many chargers add their own ID to the end of the URL.)</span></div>`);
+      : `<div class="card empty">${t("No charger has connected yet.")}<br><br>
+         ${t("In your charger's settings, set the OCPP backend URL to {url}", {url: `<code>ws://${esc(location.hostname)}:9000/</code>`})}<br>
+         <span class="muted">${t("(OCPP 1.6J. Many chargers add their own ID to the end of the URL.)")}</span></div>`);
   }
   $(".sessions").hidden = false;
   morph($("#sessions"), renderSessions(state.sessions));
@@ -944,7 +1276,8 @@ function render() {
   const said = [];
   for (const c of state.chargers) {
     const k = c.connectors.find(x => x.session) || c.connectors[0];
-    const head = k ? connectorStatus(c, k).head.replace(/ at .*/, "") : (c.online ? "Online" : "Offline");
+    const st = k && connectorStatus(c, k);
+    const head = st ? st.brief || st.head : t(c.online ? "Online" : "Offline");
     if (lastHead[c.id] !== undefined && lastHead[c.id] !== head) said.push(`${c.id}: ${head}`);
     lastHead[c.id] = head;
   }
@@ -952,7 +1285,7 @@ function render() {
   const c = state.chargers[0];
   if (c) {
     const k = c.connectors.find(x => x.session) || c.connectors[0];
-    document.title = `${k ? connectorStatus(c, k).head : c.online ? "Online" : "Offline"} · ${c.id}`;
+    document.title = `${k ? connectorStatus(c, k).head : t(c.online ? "Online" : "Offline")} · ${c.id}`;
   }
 }
 
@@ -960,7 +1293,7 @@ function render() {
 function showAge() {
   if (stale || !lastOk) return;
   const age = (Date.now() - lastOk) / 1000;
-  $("#conn").textContent = age < 10 ? "Up to date" : age < 90 ? `Updated ${Math.round(age)} s ago` : `Updated ${fmtClock(lastOk)}`;
+  $("#conn").textContent = age < 10 ? t("Up to date") : age < 90 ? t("Updated {s} s ago", {s: Math.round(age)}) : t("Updated {time}", {time: fmtClock(lastOk)});
 }
 
 function showStale(e) {
@@ -968,23 +1301,24 @@ function showStale(e) {
   const ends = state?.chargers.filter(c => c.limit_a != null).map(c => c.limit_expires).filter(Boolean).sort().pop();
   let promise;
   if (!state)        // nothing known yet in this browser: what holds with the default settings
-    promise = "If the Pi itself is down, your car still charges: with the default settings, limits and pauses end on their own within an hour.";
-  else if (!(lease > 0)) promise = "If the Pi itself is down, limits and pauses stay as they were.";
+    promise = t("If the Pi itself is down, your car still charges: with the default settings, limits and pauses end on their own within an hour.");
+  else if (!(lease > 0)) promise = t("If the Pi itself is down, limits and pauses stay as they were.");
   else if (!state.chargers.some(c => c.limit_a != null))
-    promise = "If the Pi itself is down, your car still charges: there's no limit to lift, the charger just carries on.";
+    promise = t("If the Pi itself is down, your car still charges: there's no limit to lift, the charger just carries on.");
   else if (ends && new Date(ends) < new Date())
-    promise = `If the Pi itself is down, your car still charges: the limit ended on its own at ${fmtClock(ends)} and the charger went back to full power.`;
-  else promise = `If the Pi itself is down, your car still charges: limits and pauses end on their own ${
-    ends ? `by about ${fmtClock(ends)}` : `within ${lease} min`} and the charger goes back to full power.`;
-  const since = lastOk ? ` since ${fmtWhen(lastOk)}` : "";
+    promise = t("If the Pi itself is down, your car still charges: the limit ended on its own at {time} and the charger went back to full power.", {time: fmtClock(ends)});
+  else promise = t("If the Pi itself is down, your car still charges: limits and pauses end on their own {when} and the charger goes back to full power.", {
+    when: ends ? t("by about {time}", {time: fmtClock(ends)}) : t("within {m} min", {m: lease})});
+  const since = lastOk ? t(" since {when}", {when: fmtWhen(lastOk)}) : "";
   let title, why;
-  if (e?.status === 401) { title = "The Pi asks for the login again"; why = "Reload the page to sign in."; }
+  if (e?.status === 401) { title = t("The Pi asks for the login again"); why = t("Reload the page to sign in."); }
   else if (e?.status) {
-    title = `Errors from the Pi${since}. Retrying…`;
-    why = `${e.message[0].toUpperCase() + e.message.slice(1)}. It may be restarting. If this stays, the server's log on the Pi says why <span class="muted">(journalctl -u ocpp-server)</span>.`;
+    title = t("Errors from the Pi{since}. Retrying…", {since});
+    why = t("{msg}. It may be restarting. If this stays, the server's log on the Pi says why {cmd}.", {
+      msg: esc(e.message[0].toUpperCase() + e.message.slice(1)), cmd: '<span class="muted">(journalctl -u ocpp-server)</span>'});
   } else {
-    title = `No answer from the Pi${since}. Retrying…`;
-    why = "If you're away from home, check that your phone is on your home Wi-Fi or Tailscale.";
+    title = t("No answer from the Pi{since}. Retrying…", {since});
+    why = t("If you're away from home, check that your phone is on your home Wi-Fi or Tailscale.");
   }
   const html = icon("bad") + `<div><b>${title}</b><p>${why} ${promise}</p></div>`;
   if ($("#stale").innerHTML !== html) $("#stale").innerHTML = html;    // re-announced only when it changes
@@ -997,10 +1331,10 @@ function settleStops() {
     const k = findCharger(cid)?.connectors.find(x => x.id === conn);
     if (!k?.session || k.session.transaction_id !== st.tx) {
       delete stopping[key];
-      toast("Session stopped.");        // the status block offers "Start again" from here on
+      toast(t("Session stopped."));        // the status block offers "Start again" from here on
     } else if (Date.now() - st.at > 30000) {
       delete stopping[key];
-      toast("The charger accepted the stop, but the session is still running. Try again, or stop it at the charger.", {err: true});
+      toast(t("The charger accepted the stop, but the session is still running. Try again, or stop it at the charger."), {err: true});
     }
   }
 }
@@ -1008,7 +1342,7 @@ function settleStops() {
 async function poll() {
   try {
     state = await api("/api/state");
-    lastOk = new Date();
+    lastOk = new Date(); lastErr = null;
     cache.state = state; cache.at = lastOk.toISOString(); saveCache();
     if (stale) { stale = false; document.body.classList.remove("stale"); $("#chargers").inert = false; }
     settleStops();
@@ -1016,7 +1350,8 @@ async function poll() {
     showAge();
     if (logFor && $("#log-dlg").open) loadLog();
   } catch (e) {
-    $("#conn").textContent = "Retrying…";
+    lastErr = e;
+    $("#conn").textContent = t("Retrying…");
     if (!state && cache.state) { state = cache.state; lastOk = new Date(cache.at); }   // opened while the Pi is down
     showStale(e);
     if (!stale) {
@@ -1024,7 +1359,7 @@ async function poll() {
       document.body.classList.add("stale");
       $("#chargers").inert = true;        // greyed out, and not usable by keyboard or screen reader either
       if (state) render();
-      else $("#chargers").innerHTML = `<div class="card empty">Nothing to show yet: this browser hasn't reached the Pi before.</div>`;
+      else $("#chargers").innerHTML = `<div class="card empty">${t("Nothing to show yet: this browser hasn't reached the Pi before.")}</div>`;
     }
   }
 }
@@ -1035,13 +1370,13 @@ function describe(result, msg) {
   const text = typeof result === "string" ? result : "Accepted";
   const cut = text.indexOf(" (");
   const status = cut < 0 ? text : text.slice(0, cut);
-  const extra = cut < 0 ? "" : ` Note: ${text.slice(cut + 2, -1)}.`;
+  const extra = cut < 0 ? "" : t(" Note: {x}.", {x: text.slice(cut + 2, -1)});
   if (status === "Accepted" || status === "Unknown" || /^\[/.test(status)) return [msg.ok + extra, false];
-  if (status === "Scheduled") return [(msg.scheduled || msg.ok + " It happens when the current session ends.") + extra, false];
-  if (status === "RebootRequired") return [msg.ok + " It takes effect after the charger restarts." + extra, false];
-  if (status === "Rejected") return [`${msg.fail}: the charger refused.${msg.rejected ? " " + msg.rejected : ""}`, true];
-  if (status === "NotSupported") return [`${msg.fail}: the charger doesn't support this.`, true];
-  return [`${msg.ok} (the charger answered ${status})`, false];
+  if (status === "Scheduled") return [(msg.scheduled || msg.ok + t(" It happens when the current session ends.")) + extra, false];
+  if (status === "RebootRequired") return [msg.ok + t(" It takes effect after the charger restarts.") + extra, false];
+  if (status === "Rejected") return [t("{fail}: the charger refused.", {fail: msg.fail}) + (msg.rejected ? " " + msg.rejected : ""), true];
+  if (status === "NotSupported") return [t("{fail}: the charger doesn't support this.", {fail: msg.fail}), true];
+  return [t("{ok} (the charger answered {status})", {ok: msg.ok, status}), false];
 }
 
 // Returns the charger's answer, or null if the command failed.
@@ -1053,10 +1388,10 @@ async function run(btn, msg, path, body, action = null) {
     if (err || msg.ok !== null) toast(text, {err, action: err ? null : action});
     return err ? null : (r.result ?? "Accepted");
   } catch (e) {
-    const hint = e.network ? " Check your connection, then try again."
-      : /not connected|offline|timed? ?out/i.test(e.message) ? " Check that the charger is online, then try again." : "";
+    const hint = e.network ? t(" Check your connection, then try again.")
+      : /not connected|offline|timed? ?out|in time/i.test(e.raw ?? e.message) ? t(" Check that the charger is online, then try again.") : "";
     // Network and server errors are often brief: offer to send it again.
-    const retry = e.network || e.status >= 500 ? {label: "Retry", run: () => run(null, msg, path, body, action)} : null;
+    const retry = e.network || e.status >= 500 ? {label: t("Retry"), run: () => run(null, msg, path, body, action)} : null;
     toast(`${msg.fail}: ${e.message}.${hint}`, {err: true, action: retry});
     return null;
   } finally {
@@ -1084,7 +1419,7 @@ box.addEventListener("input", e => {
   if (id == null) return;
   const v = +e.target.value, c = findCharger(id);
   setDraft(id, v);
-  e.target.setAttribute("aria-valuetext", v + " amps");
+  e.target.setAttribute("aria-valuetext", tn(v, "amp"));
   const ed = e.target.closest(".editor"), changed = v !== c?.limit_a;
   ed.querySelector(".amps").textContent = v + " A";
   ed.querySelector(".draft").textContent = c ? draftLine(c, v) : "";
@@ -1092,7 +1427,7 @@ box.addEventListener("input", e => {
   pv.textContent = morning; pv.hidden = !morning;
   const set = ed.querySelector('[data-act="limit"]');
   set.disabled = !changed;
-  set.textContent = c?.limit_a === 0 ? `Resume at ${v} A` : `Set limit to ${v} A`;
+  set.textContent = t(c?.limit_a === 0 ? "Resume at {a} A" : "Set limit to {a} A", {a: v});
   ed.querySelectorAll('[data-act="preset"]').forEach(b => b.setAttribute("aria-pressed", +b.dataset.amps === v));
 });
 box.addEventListener("change", e => {
@@ -1118,13 +1453,13 @@ box.addEventListener("click", async e => {
   const focusIn = sel => requestAnimationFrame(() => box.querySelector(`[data-key="charger-${CSS.escape(cid)}"] ${sel}`)?.focus());
   switch (btn.dataset.act) {
     case "start":
-      return run(btn, {ok: "Asked the charger to start charging", fail: "Couldn't start charging",
-                       rejected: "Is a car plugged in and ready?"}, base + "/start", {connector_id});
+      return run(btn, {ok: t("Asked the charger to start charging"), fail: t("Couldn't start charging"),
+                       rejected: t("Is a car plugged in and ready?")}, base + "/start", {connector_id});
     case "stop": {
       // Sent at once, so it can't get lost if the phone locks. It reads "Stopping…"
       // until the session is gone; then a toast offers to start again.
       const tx = c?.connectors.find(x => x.id === connector_id)?.session?.transaction_id;
-      if (await run(btn, {ok: null, fail: "Couldn't stop the session"}, base + "/stop", {connector_id})) {
+      if (await run(btn, {ok: null, fail: t("Couldn't stop the session")}, base + "/stop", {connector_id})) {
         stopping[`${cid}:${connector_id}`] = {at: Date.now(), tx};
         render();
       }
@@ -1147,63 +1482,63 @@ box.addEventListener("click", async e => {
       setDraft(cid, +btn.dataset.amps); return render();
     case "limit": {
       const amps = +btn.closest(".editor").querySelector("input[type=range]").value;
-      return done(await run(btn, c?.limit_a === 0 ? {ok: `Resumed at ${amps} A`, fail: "Couldn't resume"}
-                                                  : {ok: `Limit set to ${amps} A`, fail: `Couldn't set the limit to ${amps} A`},
+      return done(await run(btn, c?.limit_a === 0 ? {ok: t("Resumed at {a} A", {a: amps}), fail: t("Couldn't resume")}
+                                                  : {ok: t("Limit set to {a} A", {a: amps}), fail: t("Couldn't set the limit to {a} A", {a: amps})},
                             base + "/limit", {amps}));
     }
     case "resume": {
       const amps = resumeAmps(c);
-      return done(await run(btn, {ok: `Resumed at ${amps} A`, fail: "Couldn't resume"}, base + "/limit", {amps}));
+      return done(await run(btn, {ok: t("Resumed at {a} A", {a: amps}), fail: t("Couldn't resume")}, base + "/limit", {amps}));
     }
     case "pause-until": {
       const value = pauseDraft[cid] ?? btn.closest(".editor").querySelector("input[type=time]").value;
-      if (!value) return toast("Pick a time to pause until.", {err: true});
+      if (!value) return toast(t("Pick a time to pause until."), {err: true});
       delete pauseDraft[cid];
       if (value === OPEN) {
         const mins = state.failsafe.lease_minutes;
-        return done(await run(btn, {ok: `Paused until you resume${mins > 0 ? ` (or within ${mins} min if the Pi stops)` : ""}`,
-                                    fail: "Couldn't pause"}, base + "/limit", {amps: 0}));
+        return done(await run(btn, {ok: t("Paused until you resume") + (mins > 0 ? t(" (or within {m} min if the Pi stops)", {m: mins}) : ""),
+                                    fail: t("Couldn't pause")}, base + "/limit", {amps: 0}));
       }
       const until = nextOccurrence(value);
-      return done(await run(btn, {ok: `Paused until ${fmtClock(until)}`, fail: "Couldn't pause"},
+      return done(await run(btn, {ok: t("Paused until {time}", {time: fmtClock(until)}), fail: t("Couldn't pause")},
                             base + "/limit", {amps: 0, until: until.toISOString()}));
     }
     case "clear-limit":
-      if (!await ask({title: "Remove the limit?", action: "Remove limit",
-          text: "The charger can then draw its own maximum current. If the limit protects your main fuse, set a higher limit instead."})) return;
-      return done(await run(btn, {ok: "Limit removed: the charger can use its own maximum", fail: "Couldn't remove the limit"},
+      if (!await ask({title: t("Remove the limit?"), action: t("Remove limit"),
+          text: t("The charger can then draw its own maximum current. If the limit protects your main fuse, set a higher limit instead.")})) return;
+      return done(await run(btn, {ok: t("Limit removed: the charger can use its own maximum"), fail: t("Couldn't remove the limit")},
                             base + "/clear-limit", {}));
     case "enable":
       return run(btn, btn.dataset.label === "cancel"
-        ? {ok: "The scheduled disable is cancelled", fail: "Couldn't cancel the disable"}
-        : {ok: "Charger enabled", fail: "Couldn't enable the charger"}, base + "/availability", {operative: true});
+        ? {ok: t("The scheduled disable is cancelled"), fail: t("Couldn't cancel the disable")}
+        : {ok: t("Charger enabled"), fail: t("Couldn't enable the charger")}, base + "/availability", {operative: true});
     case "disable":
-      if (!await ask({title: "Disable the charger?", action: "Disable charger", danger: true,
-          text: "It won't charge until it's enabled again, and that doesn't end if the Pi dies: it stays disabled.\n\nTo stop charging for a while, use Pause instead: a pause ends on its own if the Pi stops."})) return;
-      return run(btn, {ok: "Charger disabled", fail: "Couldn't disable the charger",
-                       scheduled: "The charger will be disabled when the current session ends. You can cancel that until then."},
+      if (!await ask({title: t("Disable the charger?"), action: t("Disable charger"), danger: true,
+          text: t("It won't charge until it's enabled again, and that doesn't end if the Pi dies: it stays disabled.\n\nTo stop charging for a while, use Pause instead: a pause ends on its own if the Pi stops.")})) return;
+      return run(btn, {ok: t("Charger disabled"), fail: t("Couldn't disable the charger"),
+                       scheduled: t("The charger will be disabled when the current session ends. You can cancel that until then.")},
                  base + "/availability", {operative: false});
     case "refresh":
-      run(btn, {ok: "Asked the charger for its status", fail: "Couldn't refresh"}, base + "/trigger", {message: "StatusNotification"});
+      run(btn, {ok: t("Asked the charger for its status"), fail: t("Couldn't refresh")}, base + "/trigger", {message: "StatusNotification"});
       return api(base + "/trigger", {message: "MeterValues"}).catch(() => {});
     case "reset-soft":
-      if (!await ask({title: "Restart the charger?", action: "Restart", text: "A running session will be stopped."})) return;
-      return run(btn, {ok: "The charger is restarting", fail: "Couldn't restart the charger"}, base + "/reset", {hard: false});
+      if (!await ask({title: t("Restart the charger?"), action: t("Restart|action"), text: t("A running session will be stopped.")})) return;
+      return run(btn, {ok: t("The charger is restarting"), fail: t("Couldn't restart the charger")}, base + "/reset", {hard: false});
     case "reset-hard":
-      if (!await ask({title: "Hard reset the charger?", action: "Hard reset", danger: true,
-          text: "It's cut off and restarted at once, and a running session is stopped. Use this only if Restart doesn't help."})) return;
-      return run(btn, {ok: "The charger is being hard reset", fail: "Couldn't reset the charger"}, base + "/reset", {hard: true});
+      if (!await ask({title: t("Hard reset the charger?"), action: t("Hard reset"), danger: true,
+          text: t("It's cut off and restarted at once, and a running session is stopped. Use this only if Restart doesn't help.")})) return;
+      return run(btn, {ok: t("The charger is being hard reset"), fail: t("Couldn't reset the charger")}, base + "/reset", {hard: true});
     case "safety-check":
-      return run(btn, {ok: "Checked the charger's settings", fail: "Couldn't check the charger's settings"}, base + "/safety-check", {});
+      return run(btn, {ok: t("Checked the charger's settings"), fail: t("Couldn't check the charger's settings")}, base + "/safety-check", {});
     case "dismiss": case "undismiss":
-      return run(btn, {ok: btn.dataset.act === "dismiss" ? "Set aside. You can show it again any time." : "Shown again",
-                       fail: "Couldn't save that"}, "/api/safety/dismiss",
+      return run(btn, {ok: btn.dataset.act === "dismiss" ? t("Set aside. You can show it again any time.") : t("Shown again"),
+                       fail: t("Couldn't save that")}, "/api/safety/dismiss",
                  {id: btn.dataset.item, dismissed: btn.dataset.act === "dismiss"});
     case "fix": {
       const {key, value} = btn.dataset;
-      if (!await ask({title: "Change a charger setting?", action: "Change it", text: `${key} will be set to ${value}.`})) return;
+      if (!await ask({title: t("Change a charger setting?"), action: t("Change it"), text: t("{key} will be set to {value}.", {key, value})})) return;
       // Re-check only if the charger took the change; a failure was already shown.
-      return run(btn, {ok: `Changed ${key} to ${value}`, fail: `Couldn't change ${key}`}, base + "/config", {key, value})
+      return run(btn, {ok: t("Changed {key} to {value}", {key, value}), fail: t("Couldn't change {key}", {key})}, base + "/config", {key, value})
         .then(ok => ok && api(base + "/safety-check", {}).then(poll)).catch(() => {});
     }
     case "config": return openConfig(cid);
@@ -1235,7 +1570,7 @@ function keyHelp(key) {
 async function openConfig(cid) {
   cfgCid = cid;
   cfgDrafts[cid] ??= {};
-  $("#cfg-body").textContent = "Loading…";
+  $("#cfg-body").textContent = t("Loading…");
   $("#cfg-filter").value = "";
   $("#cfg-dlg").showModal();
   try {
@@ -1243,37 +1578,37 @@ async function openConfig(cid) {
     cfgKeys = r.result.keys;
     renderConfig();
   } catch (e) {
-    $("#cfg-body").textContent = "Couldn't load the configuration: " + e.message;
+    $("#cfg-body").textContent = t("Couldn't load the configuration: {err}", {err: e.message});
   }
 }
 function renderConfig() {
   const drafts = cfgDrafts[cfgCid], f = $("#cfg-filter").value.toLowerCase();
   const keys = cfgKeys.filter(k => String(k.key ?? "").toLowerCase().includes(f))
     .sort((a, b) => !!keyHelp(b.key) - !!keyHelp(a.key) || (b.key === findCharger(cfgCid)?.safety?.autostart_key?.split(" = ")[0]) - (a.key === findCharger(cfgCid)?.safety?.autostart_key?.split(" = ")[0]));
-  if (!keys.length) { $("#cfg-body").innerHTML = `<p class="muted">No setting matches.</p>`; return; }
-  $("#cfg-body").innerHTML = `<table><thead><tr><th>Setting</th><th>Value</th><th></th></tr></thead><tbody>
+  if (!keys.length) { $("#cfg-body").innerHTML = `<p class="muted">${t("No setting matches.")}</p>`; return; }
+  $("#cfg-body").innerHTML = `<table><thead><tr><th>${t("Setting")}</th><th>${t("Value")}</th><th></th></tr></thead><tbody>
     ${keys.map(k => {
       const help = keyHelp(k.key), value = drafts[k.key] ?? k.value, key = esc(k.key);
       const off = help && help[1] === "true" && !isTrue(k.value);
       const ro = k.readonly ? "disabled" : "";
       const input = isBool(k.value)
         ? `<label class="switch"><input type="checkbox" role="switch" data-key="${key}" ${isTrue(value) ? "checked" : ""} ${ro}>
-             <span>${isTrue(value) ? "On" : "Off"}</span></label>`
+             <span>${isTrue(value) ? t("On") : t("Off")}</span></label>`
         : `<input type="${isNum(k.value) ? "number" : "text"}" value="${esc(value)}" data-key="${key}" aria-label="${key}" ${ro}>`;
       return `<tr data-row="${key}">
-        <td>${help ? `<div class="desc">${help[0]}</div><code class="key">${key}</code>` : `<span class="key">${key}</span>`}${
-            k.readonly ? ' <span class="muted">(read-only)</span>' : ""}
-          ${off ? `<span class="rec">Recommended: On</span>` : ""}
-          <span class="edited" ${k.key in drafts ? "" : "hidden"}> · not saved</span></td>
+        <td>${help ? `<div class="desc">${t(help[0])}</div><code class="key">${key}</code>` : `<span class="key">${key}</span>`}${
+            k.readonly ? ` <span class="muted">${t("(read-only)")}</span>` : ""}
+          ${off ? `<span class="rec">${t("Recommended: On")}</span>` : ""}
+          <span class="edited" ${k.key in drafts ? "" : "hidden"}>${t(" · not saved")}</span></td>
         <td class="val">${input}</td>
-        <td class="act">${k.readonly ? "" : `<button class="primary" data-save="${key}" ${k.key in drafts ? "" : "hidden"}>Save</button>`}</td></tr>`;
+        <td class="act">${k.readonly ? "" : `<button class="primary" data-save="${key}" ${k.key in drafts ? "" : "hidden"}>${t("Save")}</button>`}</td></tr>`;
     }).join("")}
   </tbody></table>`;
 }
 function configEdited(input) {
   const key = input.dataset.key, k = cfgKeys.find(x => x.key === key), drafts = cfgDrafts[cfgCid];
   const value = input.type === "checkbox" ? boolText(k.value, input.checked) : input.value;
-  if (input.type === "checkbox") input.nextElementSibling.textContent = input.checked ? "On" : "Off";
+  if (input.type === "checkbox") input.nextElementSibling.textContent = input.checked ? t("On") : t("Off");
   if (value === k.value) delete drafts[key]; else drafts[key] = value;
   const row = input.closest("tr");
   row.querySelector(".edited").hidden = !(key in drafts);
@@ -1288,13 +1623,13 @@ $("#cfg-body").addEventListener("click", async e => {
   const value = cfgDrafts[cfgCid][key];
   const help = keyHelp(key), auto = help === AUTOSTART_HELP;
   const weaker = help && help[1] === "true" && !isTrue(value);     // away from the recommended "on"
-  if (weaker && !await ask({title: auto ? "Turn off charging on plug-in?" : `Turn off ${key}?`, danger: true,
-      action: "Turn it off", text: auto
-        ? "If the Pi is down, the car won't start charging when it's plugged in. This is what keeps it charging overnight if the Pi dies."
-        : `${help[0]} With it off, that no longer works while the Pi is down.`})) return;
-  if (help && !weaker && !await ask({title: "Change this charger setting?", action: "Save",
-      text: `${key} will be set to ${value}.`})) return;
-  const r = await run(e.target, {ok: `Saved ${key}`, fail: `Couldn't save ${key}`},
+  if (weaker && !await ask({title: auto ? t("Turn off charging on plug-in?") : t("Turn off {key}?", {key}), danger: true,
+      action: t("Turn it off"), text: auto
+        ? t("If the Pi is down, the car won't start charging when it's plugged in. This is what keeps it charging overnight if the Pi dies.")
+        : t("{help} With it off, that no longer works while the Pi is down.", {help: t(help[0])})})) return;
+  if (help && !weaker && !await ask({title: t("Change this charger setting?"), action: t("Save"),
+      text: t("{key} will be set to {value}.", {key, value})})) return;
+  const r = await run(e.target, {ok: t("Saved {key}", {key}), fail: t("Couldn't save {key}", {key})},
                       `/api/chargers/${encodeURIComponent(cfgCid)}/config`, {key, value});
   if (r) {
     const k = cfgKeys.find(x => x.key === key); if (k) k.value = value;
@@ -1312,12 +1647,12 @@ const logOpen = new Set();
 function describeMsg(ev, calls) {
   let m;
   try { m = JSON.parse(ev.msg); } catch { return {name: ev.msg.slice(0, 80), body: ev.msg}; }
-  if (!Array.isArray(m)) return {name: "Message", body: ev.msg};
+  if (!Array.isArray(m)) return {name: t("Message"), body: ev.msg};
   const [type, id] = m;
   if (type === 2) { calls[id] = m[2]; return {name: m[2], body: JSON.stringify(m[3], null, 2)}; }
-  if (type === 3) return {name: `${calls[id] || "Answer"}: answer`, body: JSON.stringify(m[2], null, 2)};
-  if (type === 4) return {name: `${calls[id] || "Call"}: error ${m[2]}`, body: JSON.stringify(m.slice(3), null, 2), err: true};
-  return {name: "Message", body: ev.msg};
+  if (type === 3) return {name: t("{name}: answer", {name: calls[id] || t("Answer")}), body: JSON.stringify(m[2], null, 2)};
+  if (type === 4) return {name: t("{name}: error {code}", {name: calls[id] || t("Call"), code: m[2]}), body: JSON.stringify(m.slice(3), null, 2), err: true};
+  return {name: t("Message"), body: ev.msg};
 }
 async function loadLog() {
   const scroller = $("#log-dlg");
@@ -1330,14 +1665,14 @@ async function loadLog() {
       .filter(x => showMeter || !METER.test(x.d.name));
     morph($("#log-body"), rows.length ? rows.map(({ev, i, d}) => {
       const key = `${ev.ts}-${i}`;
-      const who = {tx: "Pi", rx: "Charger"}[ev.dir] || "Note";      // who said it
+      const who = {tx: t("Pi"), rx: t("Charger|who")}[ev.dir] || t("Note");      // who said it
       return `<li class="${ev.dir}" data-key="${esc(key)}"><details data-log="${esc(key)}" ${logOpen.has(key) ? "open" : ""}>
         <summary><span class="t">${fmtClock(ev.ts)}</span><span class="dir">${who}</span><span class="${d.err ? "err" : ""}">${esc(d.name)}</span>${chev}</summary>
         <pre>${esc(d.body)}</pre></details></li>`;
-    }).join("") : `<li class="muted">No messages${logEvents.length ? " apart from meter readings" : " yet"}.</li>`);
+    }).join("") : `<li class="muted">${logEvents.length ? t("No messages apart from meter readings.") : t("No messages yet.")}</li>`);
     if (atBottom) scroller.scrollTop = scroller.scrollHeight;
   } catch (e) {
-    $("#log-body").textContent = "Couldn't load the messages: " + e.message;
+    $("#log-body").textContent = t("Couldn't load the messages: {err}", {err: e.message});
   }
 }
 $("#log-meter").addEventListener("change", () => { logEvents = []; loadLog(); });
@@ -1349,12 +1684,12 @@ $("#log-copy").addEventListener("click", async () => {
   const text = logEvents.map(ev => `${ev.ts} ${ev.dir} ${ev.msg}`).join("\n");
   try { await navigator.clipboard.writeText(text); }
   catch {                                   // http:// on the home network has no clipboard API
-    const t = document.createElement("textarea");
-    t.value = text; $("#log-dlg").append(t); t.select();
-    const ok = document.execCommand("copy"); t.remove();
-    if (!ok) return toast("Couldn't copy the messages.", {err: true});
+    const ta = document.createElement("textarea");
+    ta.value = text; $("#log-dlg").append(ta); ta.select();
+    const ok = document.execCommand("copy"); ta.remove();
+    if (!ok) return toast(t("Couldn't copy the messages."), {err: true});
   }
-  toast(`Copied ${plural(logEvents.length, "message", "messages")}`);
+  toast(t("Copied {n}", {n: tn(logEvents.length, "message")}));
 });
 
 document.querySelectorAll("dialog").forEach(d => d.addEventListener("close", () => {
@@ -1362,6 +1697,30 @@ document.querySelectorAll("dialog").forEach(d => d.addEventListener("close", () 
 }));
 document.querySelectorAll("dialog [data-close]").forEach(b => b.addEventListener("click", () => b.closest("dialog").close()));
 $("#log-dlg").addEventListener("close", () => { logFor = null; logEvents = []; logOpen.clear(); });
+
+// The fixed texts of the page, and the switch to the other language.
+function applyLang() {
+  document.documentElement.lang = lang;
+  document.querySelectorAll("[data-i18n]").forEach(el => { el.dataset.i18n ||= el.textContent; el.textContent = t(el.dataset.i18n); });
+  $("#cfg-filter").placeholder = t("Filter settings…");
+  $("#cfg-filter").setAttribute("aria-label", t("Filter settings"));
+  const other = lang === "cs" ? "en" : "cs";
+  $("#lang").textContent = other === "en" ? "English" : "Čeština";
+  $("#lang").lang = other;
+  $("#lang").setAttribute("aria-label", other === "en" ? "Switch to English" : "Přepnout do češtiny");
+}
+$("#lang").addEventListener("click", () => {
+  lang = lang === "cs" ? "en" : "cs";
+  try { localStorage.setItem(LANG_KEY, lang); } catch {}
+  applyLang();
+  for (const id in lastHead) delete lastHead[id];      // not a change of state to announce
+  if (state) { render(); if (stale) showStale(lastErr); else showAge(); }
+  else if (stale) showStale(lastErr);
+  if ($("#cfg-dlg").open && cfgKeys.length) renderConfig();
+  if ($("#log-dlg").open) { logEvents = []; loadLog(); }
+});
+applyLang();
+$("#conn").textContent = t("Connecting…");
 
 poll();
 setInterval(poll, 3000);

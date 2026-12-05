@@ -125,6 +125,10 @@ last known state from the browser, greyed out.
 
 On a phone, use "Add to Home Screen" to open it like an app.
 
+The page is in Czech, with 24-hour times and decimal commas. **English** in the top
+right switches it to English, and this browser remembers the choice. This README
+uses the English names of buttons.
+
 **How expiring limits work:** every limit is sent with a `validTo` time `LIMIT_LEASE_MINUTES`
 ahead, and the server renews it every quarter of that time. Once the server stops,
 nobody renews it, the profile expires on the charger and the charger goes back to its
