@@ -1,0 +1,23 @@
+[Unit]
+Description=OCPP central system and web UI for the EV charger
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ocpp
+Group=ocpp
+WorkingDirectory=/opt/ocpp-server
+EnvironmentFile=/etc/ocpp-server.env
+ExecStart=/opt/ocpp-server/venv/bin/python app.py
+Restart=always
+RestartSec=5
+StateDirectory=ocpp-server
+
+# Hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Charger</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --card: #fff; --text: #16181d; --muted: #6b7280; --line: #e3e5ea;
+    --accent: #2563eb; --accent-text: #fff; --ok: #15803d; --warn: #b45309; --bad: #b91c1c;
+    --pill-ok: #dcfce7; --pill-run: #dbeafe; --pill-warn: #fef3c7; --pill-bad: #fee2e2; --pill-off: #e5e7eb;
+    --radius: 14px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1115; --card: #181b21; --text: #e8eaee; --muted: #9aa1ad; --line: #2a2e36;
+      --accent: #3b82f6; --ok: #4ade80; --warn: #fbbf24; --bad: #f87171;
+      --pill-ok: #12321f; --pill-run: #142a4d; --pill-warn: #3a2c0b; --pill-bad: #3f1515; --pill-off: #2a2e36;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         background: var(--bg); color: var(--text); }
+  header { display: flex; align-items: center; justify-content: space-between;
+           padding: 14px 18px; max-width: 760px; margin: 0 auto; }
+  header h1 { font-size: 18px; margin: 0; }
+  #conn { font-size: 13px; color: var(--muted); }
+  #conn.bad { color: var(--bad); }
+  main { max-width: 760px; margin: 0 auto; padding: 0 12px 40px; display: grid; gap: 14px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; }
+  .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .between { justify-content: space-between; }
+  .title { font-weight: 650; font-size: 16px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .pill { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 13px; font-weight: 600;
+          background: var(--pill-off); }
+  .pill.ok { background: var(--pill-ok); color: var(--ok); }
+  .pill.run { background: var(--pill-run); color: var(--accent); }
+  .pill.warn { background: var(--pill-warn); color: var(--warn); }
+  .pill.bad { background: var(--pill-bad); color: var(--bad); }
+  .connector { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 14px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; margin: 12px 0; }
+  .stat { background: var(--bg); border-radius: 10px; padding: 10px 12px; }
+  .stat .v { font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .stat .l { font-size: 12px; color: var(--muted); }
+  button { font: inherit; border-radius: 10px; border: 1px solid var(--line); background: var(--card);
+           color: var(--text); padding: 9px 14px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--muted); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+  button.danger { color: var(--bad); }
+  button.big { flex: 1; padding: 12px; font-size: 16px; }
+  .limit { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 14px; }
+  input[type=range] { flex: 1; min-width: 160px; accent-color: var(--accent); }
+  .amps { font-weight: 650; min-width: 52px; text-align: right; font-variant-numeric: tabular-nums; }
+  details.more { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
+  details.more summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+  details.more .row { margin-top: 10px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .empty { text-align: center; color: var(--muted); padding: 30px 10px; }
+  .empty code { background: var(--bg); padding: 2px 6px; border-radius: 6px; }
+  dialog { border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); color: var(--text);
+           width: min(720px, 94vw); max-height: 86vh; padding: 0; }
+  dialog::backdrop { background: rgba(0,0,0,.45); }
+  .dlg-head { display: flex; justify-content: space-between; align-items: center; padding: 14px 16px;
+              border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--card); }
+  .dlg-body { padding: 12px 16px 16px; overflow: auto; }
+  .cfg input[type=text] { width: 100%; font: inherit; padding: 6px 8px; border-radius: 8px;
+                          border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+  .cfg tr.hl td:first-child { font-weight: 650; }
+  #cfg-filter { width: 100%; font: inherit; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line);
+                background: var(--bg); color: var(--text); margin-bottom: 10px; }
+  pre.log { font: 12px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-all; margin: 0; }
+  pre.log .tx { color: var(--accent); }
+  #toasts { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); display: grid; gap: 8px; z-index: 10; }
+  .toast { background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 10px; font-size: 14px;
+           box-shadow: 0 6px 20px rgba(0,0,0,.25); }
+  .toast.err { background: var(--bad); color: #fff; }
+</style>
+</head>
+<body>
+<header>
+  <h1>⚡ Charger control</h1>
+  <span id="conn">connecting…</span>
+</header>
+<main>
+  <div id="chargers"></div>
+  <section class="card">
+    <div class="title" style="margin-bottom:8px">Recent sessions</div>
+    <div id="sessions"></div>
+  </section>
+</main>
+
+<dialog id="cfg-dlg">
+  <div class="dlg-head"><span class="title">Charger configuration</span><button data-close>Close</button></div>
+  <div class="dlg-body">
+    <p class="muted" style="margin-top:0">Keys worth checking for offline charging:
+      <b>LocalAuthorizeOffline</b>, <b>AllowOfflineTxForUnknownId</b>, <b>LocalPreAuthorize</b>.
+      For meter readings: <b>MeterValueSampleInterval</b>, <b>MeterValuesSampledData</b>.</p>
+    <input id="cfg-filter" type="search" placeholder="Filter keys…">
+    <div id="cfg-body" class="cfg">Loading…</div>
+  </div>
+</dialog>
+
+<dialog id="log-dlg">
+  <div class="dlg-head"><span class="title">OCPP traffic</span><button data-close>Close</button></div>
+  <div class="dlg-body"><pre class="log" id="log-body"></pre></div>
+</dialog>
+
+<div id="toasts"></div>
+
+<script>
+const OFFLINE_KEYS = ["LocalAuthorizeOffline", "AllowOfflineTxForUnknownId", "LocalPreAuthorize",
+                      "MeterValueSampleInterval", "MeterValuesSampledData"];
+let state = null;
+let logFor = null;           // charger id shown in the log dialog
+const draftLimit = {};       // charger id -> slider value the user picked
+
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmtKW = w => w == null ? "–" : (w / 1000).toFixed(w >= 10000 ? 1 : 2) + " kW";
+const fmtKWh = wh => wh == null ? "–" : (wh / 1000).toFixed(2) + " kWh";
+const fmtTime = iso => iso ? new Date(iso).toLocaleString([], {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit"}) : "–";
+function fmtDur(a, b) {
+  if (!a) return "–";
+  const s = Math.max(0, ((b ? new Date(b) : new Date()) - new Date(a)) / 1000);
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
+  return h ? `${h} h ${m} min` : `${m} min`;
+}
+function fmtCurrent(c) {
+  if (!c) return "–";
+  const v = Object.entries(c).sort().map(([, a]) => Math.round(a * 10) / 10);
+  return v.join(" / ") + " A";
+}
+function pillClass(status, online) {
+  if (!online) return "";
+  if (status === "Available") return "ok";
+  if (status === "Charging") return "run";
+  if (["Preparing", "SuspendedEV", "SuspendedEVSE", "Finishing", "Reserved"].includes(status)) return "warn";
+  if (status === "Faulted") return "bad";
+  return "";
+}
+
+async function api(path, body) {
+  const opt = body === undefined ? {} :
+    {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)};
+  // location.origin never contains user:pass@, which fetch() would refuse.
+  const r = await fetch(new URL(path, location.origin), opt);
+  let data;
+  try { data = await r.json(); } catch { data = {ok: false, error: r.status + " " + r.statusText}; }
+  if (!r.ok || data.ok === false) throw new Error(data.error || r.statusText);
+  return data;
+}
+
+function toast(msg, err = false) {
+  const el = document.createElement("div");
+  el.className = "toast" + (err ? " err" : "");
+  el.textContent = msg;
+  document.getElementById("toasts").append(el);
+  setTimeout(() => el.remove(), err ? 6000 : 3000);
+}
+
+// ---- rendering --------------------------------------------------------------
+function renderCharger(c, limits) {
+  const online = c.online;
+  const name = c.info.vendor ? `${esc(c.info.vendor)} ${esc(c.info.model)}` : "";
+  const draft = draftLimit[c.id] ?? c.limit_a ?? limits.max_amps;
+  const sliderVal = Math.min(Math.max(draft || limits.min_amps, limits.min_amps), limits.max_amps);
+  const conns = c.connectors.map(k => {
+    const m = k.meter || {}, s = k.session;
+    const charging = !!s;
+    return `<div class="connector">
+      <div class="row between">
+        <span>Connector ${k.id}</span>
+        <span class="pill ${pillClass(k.status, online)}">${online ? esc(k.status) : "Offline"}</span>
+      </div>
+      ${k.error_code && k.error_code !== "NoError" ? `<div class="muted" style="color:var(--bad)">Error: ${esc(k.error_code)} ${esc(k.info || "")}</div>` : ""}
+      <div class="stats">
+        <div class="stat"><div class="v">${fmtKW(charging ? m.power_w : 0)}</div><div class="l">Power</div></div>
+        <div class="stat"><div class="v">${fmtCurrent(charging ? m.current_a : null)}</div><div class="l">Current</div></div>
+        <div class="stat"><div class="v">${s ? fmtKWh(s.energy_wh) : "–"}</div><div class="l">This session</div></div>
+        <div class="stat"><div class="v">${s ? fmtDur(s.start) : "–"}</div><div class="l">Duration</div></div>
+        ${m.soc != null ? `<div class="stat"><div class="v">${Math.round(m.soc)} %</div><div class="l">Battery</div></div>` : ""}
+      </div>
+      <div class="row">
+        <button class="big primary" data-act="start" data-cid="${esc(c.id)}" data-conn="${k.id}" ${!online || charging ? "disabled" : ""}>Start charging</button>
+        <button class="big" data-act="stop" data-cid="${esc(c.id)}" data-conn="${k.id}" ${!online || !charging ? "disabled" : ""}>Stop</button>
+      </div>
+    </div>`;
+  }).join("");
+
+  return `<section class="card" data-charger="${esc(c.id)}">
+    <div class="row between">
+      <div><div class="title">${esc(c.id)}</div><div class="muted">${name || "&nbsp;"}</div></div>
+      <div style="text-align:right">
+        <span class="pill ${online ? "ok" : ""}">${online ? "Online" : "Offline"}</span>
+        <div class="muted">last seen ${fmtTime(c.last_seen)}</div>
+      </div>
+    </div>
+    ${c.charger_status === "Unavailable" ? `<p class="muted" style="color:var(--warn)">Charger is disabled (Unavailable).</p>` : ""}
+    ${conns}
+    <div class="limit">
+      <div class="row between">
+        <span>Current limit</span>
+        <span class="muted">active: <b>${c.limit_a == null ? "none (charger max)" : c.limit_a === 0 ? "0 A (paused)" : c.limit_a + " A"}</b></span>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <input type="range" min="${limits.min_amps}" max="${limits.max_amps}" step="1" value="${sliderVal}" data-slider="${esc(c.id)}" ${online ? "" : "disabled"}>
+        <span class="amps" data-amps="${esc(c.id)}">${sliderVal} A</span>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button class="primary" data-act="limit" data-cid="${esc(c.id)}" ${online ? "" : "disabled"}>Apply limit</button>
+        <button data-act="pause" data-cid="${esc(c.id)}" ${online ? "" : "disabled"}>Pause (0 A)</button>
+        <button data-act="clear-limit" data-cid="${esc(c.id)}" ${online ? "" : "disabled"}>Remove limit</button>
+      </div>
+    </div>
+    <details class="more" data-more="${esc(c.id)}" ${openMore.has(c.id) ? "open" : ""}>
+      <summary>More</summary>
+      <div class="row">
+        <button data-act="refresh" data-cid="${esc(c.id)}" ${online ? "" : "disabled"}>Refresh status</button>
+        <button data-act="enable" data-cid="${esc(c.id)}" ${online ? "" : "disabled"}>Enable charger</button>
+        <button data-act="disable" data-cid="${esc(c.id)}" ${online ? "" : "disabled"}>Disable charger</button>
+      </div>
+      <div class="row">
+        <button data-act="config" data-cid="${esc(c.id)}" ${online ? "" : "disabled"}>Configuration…</button>
+        <button data-act="log" data-cid="${esc(c.id)}">OCPP traffic…</button>
+        <button class="danger" data-act="reset-soft" data-cid="${esc(c.id)}" ${online ? "" : "disabled"}>Soft reset</button>
+        <button class="danger" data-act="reset-hard" data-cid="${esc(c.id)}" ${online ? "" : "disabled"}>Hard reset</button>
+      </div>
+      ${c.info.firmware ? `<p class="muted">Firmware ${esc(c.info.firmware)}${c.info.serial ? " · S/N " + esc(c.info.serial) : ""}</p>` : ""}
+    </details>
+  </section>`;
+}
+const openMore = new Set();
+
+function renderSessions(sessions) {
+  if (!sessions.length) return `<div class="muted">No sessions yet.</div>`;
+  return `<table><thead><tr><th>Started</th><th>Charger</th><th class="num">Duration</th><th class="num">Energy</th><th>End</th></tr></thead><tbody>
+    ${sessions.map(s => `<tr>
+      <td>${fmtTime(s.start_ts)}</td><td>${esc(s.charger_id)}</td>
+      <td class="num">${fmtDur(s.start_ts, s.stop_ts)}</td>
+      <td class="num">${s.stop_ts ? fmtKWh(s.energy_wh) : "running"}</td>
+      <td class="muted">${esc(s.stop_reason || "")}</td></tr>`).join("")}
+  </tbody></table>`;
+}
+
+function render() {
+  if (!state) return;
+  const box = document.getElementById("chargers");
+  const busy = box.querySelector("button:disabled[data-busy]");
+  const interacting = document.activeElement && box.contains(document.activeElement) && document.activeElement.matches("input");
+  if (!interacting && !busy) {
+    box.innerHTML = state.chargers.length
+      ? `<div style="display:grid;gap:14px">${state.chargers.map(c => renderCharger(c, state.limits)).join("")}</div>`
+      : `<div class="card empty">No charger has connected yet.<br><br>
+         Set your charger's OCPP backend URL to <code>ws://${esc(location.hostname)}:9000/</code><br>
+         <span class="muted">(OCPP 1.6J; many chargers add their own ID to the end of the URL)</span></div>`;
+  }
+  document.getElementById("sessions").innerHTML = renderSessions(state.sessions);
+}
+
+async function poll() {
+  const conn = document.getElementById("conn");
+  try {
+    state = await api("/api/state");
+    conn.textContent = "live"; conn.className = "";
+    render();
+    if (logFor && document.getElementById("log-dlg").open) loadLog();
+  } catch (e) {
+    conn.textContent = "server unreachable"; conn.className = "bad";
+  }
+}
+
+// ---- actions ----------------------------------------------------------------
+async function run(btn, label, path, body) {
+  btn.disabled = true; btn.dataset.busy = "1";
+  try {
+    const r = await api(path, body);
+    toast(`${label}: ${r.result}`);
+  } catch (e) {
+    toast(`${label} failed: ${e.message}`, true);
+  } finally {
+    delete btn.dataset.busy; btn.disabled = false;
+    poll();
+  }
+}
+
+document.getElementById("chargers").addEventListener("input", e => {
+  const id = e.target.dataset.slider;
+  if (id == null) return;
+  draftLimit[id] = +e.target.value;
+  e.target.parentElement.querySelector(".amps").textContent = e.target.value + " A";
+});
+document.getElementById("chargers").addEventListener("change", e => {
+  if (e.target.dataset.slider != null) e.target.blur();
+});
+document.getElementById("chargers").addEventListener("toggle", e => {
+  const id = e.target.dataset.more;
+  if (id == null) return;
+  e.target.open ? openMore.add(id) : openMore.delete(id);
+}, true);
+
+document.getElementById("chargers").addEventListener("click", e => {
+  const btn = e.target.closest("button[data-act]");
+  if (!btn) return;
+  const cid = btn.dataset.cid, base = `/api/chargers/${encodeURIComponent(cid)}`;
+  const connector_id = +btn.dataset.conn || 1;
+  switch (btn.dataset.act) {
+    case "start": return run(btn, "Start", base + "/start", {connector_id});
+    case "stop": return run(btn, "Stop", base + "/stop", {connector_id});
+    case "limit": {
+      const amps = +btn.closest("section").querySelector("input[type=range]").value;
+      return run(btn, `Limit ${amps} A`, base + "/limit", {amps});
+    }
+    case "pause": return run(btn, "Pause", base + "/limit", {amps: 0});
+    case "clear-limit": delete draftLimit[cid]; return run(btn, "Remove limit", base + "/clear-limit", {});
+    case "enable": return run(btn, "Enable", base + "/availability", {operative: true});
+    case "disable":
+      if (!confirm("Disable the charger? It will refuse to charge until enabled again.")) return;
+      return run(btn, "Disable", base + "/availability", {operative: false});
+    case "refresh":
+      run(btn, "Status", base + "/trigger", {message: "StatusNotification"});
+      return api(base + "/trigger", {message: "MeterValues"}).catch(() => {});
+    case "reset-soft":
+      if (!confirm("Soft reset (reboot) the charger? A running session will be stopped.")) return;
+      return run(btn, "Soft reset", base + "/reset", {hard: false});
+    case "reset-hard":
+      if (!confirm("Hard reset the charger? A running session will be stopped.")) return;
+      return run(btn, "Hard reset", base + "/reset", {hard: true});
+    case "config": return openConfig(cid);
+    case "log": logFor = cid; document.getElementById("log-dlg").showModal(); return loadLog();
+  }
+});
+
+// ---- configuration dialog -----------------------------------------------------
+let cfgCid = null, cfgKeys = [];
+async function openConfig(cid) {
+  cfgCid = cid;
+  document.getElementById("cfg-body").textContent = "Loading…";
+  document.getElementById("cfg-filter").value = "";
+  document.getElementById("cfg-dlg").showModal();
+  try {
+    const r = await api(`/api/chargers/${encodeURIComponent(cid)}/config`);
+    cfgKeys = r.result.keys;
+    renderConfig();
+  } catch (e) {
+    document.getElementById("cfg-body").textContent = "Could not load configuration: " + e.message;
+  }
+}
+function renderConfig() {
+  const f = document.getElementById("cfg-filter").value.toLowerCase();
+  const keys = cfgKeys.filter(k => k.key.toLowerCase().includes(f));
+  document.getElementById("cfg-body").innerHTML = `<table><thead><tr><th>Key</th><th style="width:45%">Value</th><th></th></tr></thead><tbody>
+    ${keys.map(k => `<tr class="${OFFLINE_KEYS.includes(k.key) ? "hl" : ""}">
+      <td>${esc(k.key)}${k.readonly ? ' <span class="muted">(read-only)</span>' : ""}</td>
+      <td><input type="text" value="${esc(k.value)}" data-key="${esc(k.key)}" ${k.readonly ? "disabled" : ""}></td>
+      <td>${k.readonly ? "" : `<button data-save="${esc(k.key)}">Save</button>`}</td></tr>`).join("")}
+  </tbody></table>`;
+}
+document.getElementById("cfg-filter").addEventListener("input", renderConfig);
+document.getElementById("cfg-body").addEventListener("click", e => {
+  const key = e.target.dataset.save;
+  if (key == null) return;
+  const value = e.target.closest("tr").querySelector("input").value;
+  const k = cfgKeys.find(x => x.key === key); if (k) k.value = value;
+  run(e.target, key, `/api/chargers/${encodeURIComponent(cfgCid)}/config`, {key, value});
+});
+
+// ---- log dialog -----------------------------------------------------------------
+async function loadLog() {
+  try {
+    const r = await api(`/api/chargers/${encodeURIComponent(logFor)}/log`);
+    const pre = document.getElementById("log-body");
+    const atBottom = pre.parentElement.scrollTop + pre.parentElement.clientHeight >= pre.parentElement.scrollHeight - 20;
+    pre.innerHTML = r.result.map(ev =>
+      `<span class="${ev.dir}">${new Date(ev.ts).toLocaleTimeString()} ${ev.dir === "tx" ? "→" : "←"} ${esc(ev.msg)}</span>`).join("\n") || "No traffic yet.";
+    if (atBottom) pre.parentElement.scrollTop = pre.parentElement.scrollHeight;
+  } catch (e) {
+    document.getElementById("log-body").textContent = "Could not load log: " + e.message;
+  }
+}
+
+document.querySelectorAll("dialog [data-close]").forEach(b => b.addEventListener("click", () => b.closest("dialog").close()));
+document.getElementById("log-dlg").addEventListener("close", () => { logFor = null; });
+
+poll();
+setInterval(poll, 3000);
+</script>
+</body>
+</html>
