@@ -1,5 +1,7 @@
 name: Tests
 
+# Actions are pinned to a commit (the tag is in the comment): a tag can be moved
+# to other code, a commit can't.
 on:
   push:
     branches: [main]
@@ -14,8 +16,8 @@ jobs:
         # 3.11 = Raspberry Pi OS Bookworm; 3.13 = Trixie
         python-version: ["3.11", "3.13"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
@@ -26,8 +28,8 @@ jobs:
     # requirements.txt must be what requirements.in resolves to.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: "3.11"
       - run: pip install uv==0.13.13
@@ -35,3 +37,9 @@ jobs:
           uv pip compile requirements.in --universal --python-version 3.11
           --generate-hashes -o requirements.txt -q
       - run: git diff --exit-code requirements.txt
+
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - run: shellcheck deploy/install.sh

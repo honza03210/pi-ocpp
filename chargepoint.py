@@ -6,6 +6,7 @@ import ctypes
 import ctypes.util
 import logging
 import os
+import random
 import sqlite3
 import sys
 import time
@@ -232,6 +233,7 @@ class Charger(_ChargePoint):
         self.num_connectors: int | None = None    # from the NumberOfConnectors configuration key
         self.safety: dict | None = None           # result of check_safety()
         self.messages = 0                         # messages received on this connection
+        self.identified = False                   # sent a BootNotification or StatusNotification
         self._connected_dt = datetime.now(timezone.utc)
         self._skews: deque = deque(maxlen=20)     # charger timestamp minus our time, seconds
         self._untrusted_time_sent = False         # we gave it the time before our clock synced
@@ -241,10 +243,16 @@ class Charger(_ChargePoint):
         self.offline_since: float | None = None   # monotonic time the connection ended
 
     async def load(self) -> None:
-        """Read the saved limit and the open sessions from the database."""
-        saved = await self.store.get_setting(self._limit_key)
+        """Read the saved limit and the open sessions from the database. If the
+        database can't be read, start without them (no limit: fail-open)."""
+        try:
+            saved = await self.store.get_setting(self._limit_key)
+            rows = await self.store.open_sessions(self.id)
+        except sqlite3.Error as e:
+            log.error("%s: could not read the database, starting without a saved limit: %s", self.id, e)
+            return
         self.limit_a = _clean_amps(saved) if saved is not None else None
-        for row in await self.store.open_sessions(self.id):
+        for row in rows:
             self.transactions[row["connector_id"]] = {
                 "transaction_id": row["id"], "id_tag": row["id_tag"],
                 "start": row["start_ts"], "meter_start": row["meter_start"]}
@@ -279,6 +287,7 @@ class Charger(_ChargePoint):
             "serial": kw.get("charge_point_serial_number") or kw.get("charge_box_serial_number"),
             "firmware": kw.get("firmware_version"),
         }
+        self.identified = True
         if not clock_trusted():
             # The charger sets its clock from our answer. We'll correct it once ours syncs.
             self._untrusted_time_sent = True
@@ -512,6 +521,7 @@ class Charger(_ChargePoint):
 
     @on("StatusNotification")
     async def on_status_notification(self, connector_id, error_code, status, **kw):
+        self.identified = True
         self._observe_time(kw.get("timestamp"))
         self.connectors[connector_id] = {
             "status": status,
@@ -529,8 +539,11 @@ class Charger(_ChargePoint):
             tx = self.transactions.pop(connector_id)
             log.warning("%s: connector %s is %s but session %s was still open; closing it",
                         self.id, connector_id, status, tx["transaction_id"])
-            await self.store.close_session(self.id, tx["transaction_id"],
-                                           kw.get("timestamp") or utcnow(), "NoStopReceived")
+            try:
+                await self.store.close_session(self.id, tx["transaction_id"],
+                                               kw.get("timestamp") or utcnow(), "NoStopReceived")
+            except sqlite3.Error as e:
+                log.error("%s: could not record that session %s ended: %s", self.id, tx["transaction_id"], e)
         return call_result.StatusNotification()
 
     def _tag_status(self, id_tag: str, started: str | None = None) -> str:
@@ -561,7 +574,13 @@ class Charger(_ChargePoint):
 
     @on("StartTransaction")
     async def on_start_transaction(self, connector_id, id_tag, meter_start, timestamp, **kw):
-        tx_id, repeat = await self.store.start_session(self.id, connector_id, id_tag, timestamp, meter_start)
+        try:
+            tx_id, repeat = await self.store.start_session(self.id, connector_id, id_tag, timestamp, meter_start)
+        except sqlite3.Error as e:
+            # Answer anyway: an error reply makes the charger retry this message
+            # forever. The session just won't be in the history.
+            tx_id, repeat = random.randint(1_000_000_000, 2_000_000_000), False
+            log.error("%s: could not record a new session (%s); using id %s, not saved", self.id, e, tx_id)
         self.transactions[connector_id] = {
             "transaction_id": tx_id, "id_tag": id_tag, "start": timestamp, "meter_start": meter_start}
         if repeat:
@@ -574,7 +593,12 @@ class Charger(_ChargePoint):
     @on("StopTransaction")
     async def on_stop_transaction(self, meter_stop, timestamp, transaction_id, **kw):
         reason = kw.get("reason") or "Local"
-        if not await self.store.stop_session(self.id, transaction_id, timestamp, meter_stop, reason):
+        try:
+            found = await self.store.stop_session(self.id, transaction_id, timestamp, meter_stop, reason)
+        except sqlite3.Error as e:
+            log.error("%s: could not record the end of session %s: %s", self.id, transaction_id, e)
+            found = True
+        if not found:
             log.warning("%s: StopTransaction for session %s, which this charger doesn't have",
                         self.id, transaction_id)
         for cid, tx in list(self.transactions.items()):
@@ -739,6 +763,10 @@ class Charger(_ChargePoint):
                 "chargingSchedulePeriod": [{"startPeriod": 0, "limit": amps}],
             },
         }
+        if self.cfg.profile_kind == "Absolute":
+            # An absolute schedule is anchored to its start time; some chargers
+            # reject one without it.
+            profile["chargingSchedule"]["startSchedule"] = utcnow()
         if lease > 0:
             # Fail-open: the charger drops this limit by itself unless we renew it.
             valid_to = datetime.now(timezone.utc) + timedelta(minutes=lease)

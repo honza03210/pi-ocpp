@@ -20,10 +20,15 @@ pi-ocpp/
 ├── store.py            SQLite: sessions + saved current limit
 ├── static/index.html   the web UI (no build step)
 ├── sim_charger.py      simulated charger for testing
+├── tests/              end-to-end tests (server + simulated charger)
+├── requirements.in     direct dependencies (edit this)
+├── requirements.txt    lock file generated from it (see "Dependencies")
 └── deploy/             systemd service, env file, install script
 ```
 
 ## 1. Try it on your PC first (optional)
+
+You need Python 3.11 or newer (Raspberry Pi OS Bookworm has 3.11).
 
 ```bash
 python -m venv venv
@@ -117,7 +122,10 @@ own maximum. When the Pi comes back, it re-applies your limit.
 2. Plug in the car, let it charge, then press **Pause (0 A)**. Charging should stop.
 3. Simulate a dead Pi: `sudo systemctl stop ocpp-server`.
 4. Within about 5 minutes the car should start charging again at full power. If it
-   doesn't, your charger ignores `validTo`. Tell me and we'll handle it another way.
+   doesn't, your charger ignores `validTo`: a pause or limit then stays on until the
+   Pi is back, and the failsafe can't protect you. Don't leave a pause on overnight
+   with this charger, and look in its settings for a fallback current used when the
+   backend is unreachable.
 5. Unplug the car and plug it back in, with the service still stopped. It must start
    charging on its own. If it doesn't, turn on free vend / autostart in the charger.
 6. `sudo systemctl start ocpp-server`, then set `LIMIT_LEASE_MINUTES` back to 60.

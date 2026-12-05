@@ -25,10 +25,24 @@ install -m 644 "$SRC"/app.py "$SRC"/chargepoint.py "$SRC"/store.py "$SRC"/sim_ch
 install -m 644 "$SRC"/static/index.html "$DEST"/static/
 
 echo "==> Creating Python environment"
-[ -d "$DEST/venv" ] || python3 -m venv "$DEST/venv"
+# A fresh venv on every run, in its own folder: it matches the system Python (an
+# OS upgrade can change it) and holds exactly the packages in the lock file. The
+# "venv" link is only switched over once the install worked, so a failed download
+# leaves the running version alone.
 # requirements.txt pins every package and its hashes: the Pi gets exactly the
 # versions that were tested, and pip refuses any file that doesn't match.
-"$DEST/venv/bin/pip" install -q --require-hashes -r "$DEST/requirements.txt"
+NEW_VENV="$DEST/venv-$(date +%Y%m%d-%H%M%S)"
+python3 -m venv "$NEW_VENV"
+if ! "$NEW_VENV/bin/pip" install -q --require-hashes -r "$DEST/requirements.txt"; then
+  rm -rf "$NEW_VENV"
+  echo "Installing the Python packages failed; the previous version is unchanged." >&2
+  exit 1
+fi
+if [ -d "$DEST/venv" ] && [ ! -L "$DEST/venv" ]; then
+  mv "$DEST/venv" "$DEST/venv-old"        # a venv from before this scheme
+fi
+ln -sfn "$NEW_VENV" "$DEST/venv.tmp"
+mv -T "$DEST/venv.tmp" "$DEST/venv"      # atomic switch
 
 if [ ! -f /etc/ocpp-server.env ]; then
   echo "==> Creating /etc/ocpp-server.env"
@@ -56,6 +70,11 @@ install -m 644 "$SRC/deploy/ocpp-server.service" /etc/systemd/system/ocpp-server
 systemctl daemon-reload
 systemctl enable ocpp-server >/dev/null
 systemctl restart ocpp-server
+
+echo "==> Removing old Python environments"
+for d in "$DEST"/venv-*; do
+  [ "$d" = "$NEW_VENV" ] || rm -rf "$d"
+done
 
 IP="$(hostname -I | awk '{print $1}')"
 echo

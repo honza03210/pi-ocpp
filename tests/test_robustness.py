@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import socket
 import sqlite3
 import threading
 import time
@@ -38,6 +39,20 @@ async def refused(port: int, cid: str, **kw) -> int:
     return ws.close_code
 
 
+def _loopback_alias_works() -> bool:
+    """127.0.0.2 works out of the box on Linux; macOS needs `sudo ifconfig lo0 alias 127.0.0.2`."""
+    try:
+        with socket.socket() as s:
+            s.bind(("127.0.0.2", 0))
+        return True
+    except OSError:
+        return False
+
+
+needs_second_address = unittest.skipUnless(
+    _loopback_alias_works(), "needs 127.0.0.2 (on macOS: sudo ifconfig lo0 alias 127.0.0.2)")
+
+
 def basic(user: str, password: str) -> dict:
     token = base64.b64encode(f"{user}:{password}".encode()).decode()
     return {"additional_headers": {"Authorization": "Basic " + token}}
@@ -55,6 +70,7 @@ class ChargerIdentityTests(SimTestCase):
         await self.connect_sim(**basic(CID, "pw"))
         self.assertTrue(self.charger.online)
 
+    @needs_second_address
     async def test_live_charger_cannot_be_pushed_out_from_another_address(self):
         await self.start_server()
         real = await self.connect_sim()
@@ -64,6 +80,7 @@ class ChargerIdentityTests(SimTestCase):
         self.assertTrue(original.online)
         await real.call(call.Heartbeat())   # the real charger is still connected
 
+    @needs_second_address
     async def test_charger_replaces_its_own_dead_connection(self):
         await self.start_server()
         await self.connect_sim()

@@ -18,6 +18,7 @@ import secrets
 import signal
 import math
 import socket
+import sqlite3
 import sys
 import time
 from dataclasses import dataclass, field
@@ -346,6 +347,7 @@ class CentralSystem:
             # Charger reconnected: carry over what we knew, drop the stale socket.
             cp.info, cp.meter, cp.connectors = old.info, old.meter, old.connectors
             cp.num_connectors, cp.safety = old.num_connectors, old.safety
+            cp.identified = old.identified
             # The profile on the charger is the one the old connection sent.
             cp.limit_a, cp.limit_expires, cp.lease_error = old.limit_a, old.limit_expires, old.lease_error
             cp.events.extend(old.events)
@@ -388,8 +390,10 @@ class CentralSystem:
             cp.online = False
             cp.offline_since = time.monotonic()
             log.info("charger %s disconnected", cid)
-            if old is None and cp.messages == 0 and self.chargers.get(cid) is cp:
-                # Never said a word: a port scan or a misconfigured device, not a charger.
+            if not cp.identified and self.chargers.get(cid) is cp:
+                # Never sent a BootNotification or StatusNotification (every charger
+                # does, and we ask for one on connect): a port scan or some other
+                # device. Forget it, so it takes no charger slot and no health check.
                 del self.chargers[cid]
 
 
@@ -422,9 +426,14 @@ def build_web_app(cs: CentralSystem) -> web.Application:
         return web.FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
 
     async def state(request):
+        try:
+            sessions = await cs.store.recent_sessions(20)
+        except sqlite3.Error as e:   # the live view still works without the history
+            log.error("could not read the session history: %s", e)
+            sessions = []
         return web.json_response({
             "chargers": [c.to_dict() for c in sorted(cs.chargers.values(), key=lambda c: c.id)],
-            "sessions": await cs.store.recent_sessions(20),
+            "sessions": sessions,
             "limits": {"min_amps": cfg.min_amps, "max_amps": cfg.max_amps},
             "failsafe": {"lease_minutes": cfg.limit_lease_minutes, "health": cs.health,
                          "charger_auth": bool(cfg.charger_password),

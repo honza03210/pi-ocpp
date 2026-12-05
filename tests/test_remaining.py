@@ -180,5 +180,78 @@ class WebTests(SimTestCase):
         self.assertEqual(status, 200)
 
 
+
+class IdentifiedChargerTests(SimTestCase):
+    """14. A device that never identifies itself as a charger is forgotten."""
+
+    async def test_device_that_only_sends_heartbeats_is_forgotten(self):
+        await self.start_server(healthcheck_grace=0)
+        sim = await self.connect_sim(cid="REAL")
+        ws = await connect(f"ws://127.0.0.1:{self.port}/JUNK", subprotocols=["ocpp1.6"])
+        await ws.send('[2, "1", "Heartbeat", {}]')
+        await ws.recv()
+        self.assertIn("JUNK", self.cs.chargers)
+        await ws.close()
+        await eventually(lambda: "JUNK" not in self.cs.chargers, what="junk forgotten")
+        self.assertIsNone(self.cs.health_problem())
+        self.assertTrue(self.cs.chargers["REAL"].online)
+        await sim._connection.close()
+        await eventually(lambda: not self.cs.chargers["REAL"].online, what="real charger offline")
+        self.assertIn("REAL", self.cs.chargers)       # a real charger is remembered
+
+
+class DatabaseErrorTests(SimTestCase):
+    """15. A database error while recording a session still gets the charger an answer."""
+
+    async def test_start_and_stop_are_answered_when_the_database_fails(self):
+        import sqlite3
+        await self.start_server()
+        sim = await self.connect_sim()
+        broken = sqlite3.OperationalError("disk I/O error")
+        with mock.patch.object(self.cs.store, "start_session", side_effect=broken), \
+                mock.patch.object(self.cs.store, "stop_session", side_effect=broken):
+            started = await sim.call(call.StartTransaction(
+                connector_id=1, id_tag="x", meter_start=0, timestamp=iso(datetime.now(timezone.utc))))
+            self.assertGreaterEqual(started.transaction_id, 1_000_000_000)
+            self.assertEqual(self.charger.transactions[1]["transaction_id"], started.transaction_id)
+            stopped = await sim.call(call.StopTransaction(
+                meter_stop=10, timestamp=iso(datetime.now(timezone.utc)),
+                transaction_id=started.transaction_id))
+            self.assertIsNotNone(stopped)
+        self.assertNotIn(1, self.charger.transactions)
+
+    async def test_state_page_works_without_the_history(self):
+        import sqlite3
+        await self.start_server()
+        await self.connect_sim()
+        client = TestClient(TestServer(build_web_app(self.cs)))
+        await client.start_server()
+        self.addAsyncCleanup(client.close)
+        with mock.patch.object(self.cs.store, "recent_sessions",
+                               side_effect=sqlite3.OperationalError("disk I/O error")):
+            r = await client.get("/api/state", auth=BasicAuth("admin", "x"))
+            body = await r.json()
+        self.assertEqual((r.status, body["sessions"], len(body["chargers"])), (200, [], 1))
+
+
+class AbsoluteProfileTests(SimTestCase):
+    """16. An Absolute profile carries its start time."""
+
+    async def test_absolute_profile_has_start_schedule(self):
+        await self.start_server(profile_kind="Absolute")
+        sim = await self.connect_sim()
+        await self.charger.set_limit(10)
+        sent = [e["msg"] for e in self.charger.events if '"SetChargingProfile"' in e["msg"]][-1]
+        self.assertIn('"chargingProfileKind":"Absolute"', sent.replace(" ", ""))
+        self.assertIn('"startSchedule"', sent)
+
+    async def test_relative_profile_has_none(self):
+        await self.start_server()
+        await self.connect_sim()
+        await self.charger.set_limit(10)
+        sent = [e["msg"] for e in self.charger.events if '"SetChargingProfile"' in e["msg"]][-1]
+        self.assertNotIn('"startSchedule"', sent)
+
+
 if __name__ == "__main__":
     unittest.main()
