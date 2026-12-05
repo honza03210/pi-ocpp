@@ -286,7 +286,7 @@ While OCPP is on, the app can't connect; switch OCPP off on the display to use i
 ## Low and high rate (two-rate tariff)
 
 Under **More → Tariff…** you enter the low-rate hours (the same every day, in the Pi's
-time; up to 6 windows, and one like 22:00–06:00 runs past midnight), the price per kWh
+time; up to 14 windows, each on chosen weekdays; one like 22:00–06:00 runs past midnight and belongs to the day it starts on, and the same start and end is a whole day), the price per kWh
 at each rate and the currency. It's saved on the Pi, so every phone sees the same.
 
 - **Costs.** As meter readings arrive, each session's energy is split into low-rate and
@@ -318,7 +318,7 @@ All endpoints use the same Basic auth as the UI. POST bodies must be `applicatio
 | `POST /api/chargers/{id}/config` | `{"key": "...", "value": "..."}` |
 | `POST /api/chargers/{id}/safety-check` | `{}` (re-runs the overnight safety check) |
 | `GET /api/chargers/{id}/log` | |
-| `POST /api/tariff` | `{"windows": [{"start": "22:00", "end": "06:00"}], "price_low": 2.4, "price_high": 5.9, "currency": "Kč", "auto": true}`: the tariff for every charger (`auto`: charge only at the low rate). `GET /api/state` has it under `tariff`, with the current rate in `now` and the coming low-rate hours in `cheap` |
+| `POST /api/tariff` | `{"windows": [{"start": "22:00", "end": "06:00", "days": [0, 1, 2, 3, 4]}], "price_low": 2.4, "price_high": 5.9, "currency": "Kč", "auto": true}`: the tariff for every charger (`days`: weekdays, 0 = Monday, every day if left out; `auto`: charge only at the low rate). `GET /api/state` has it under `tariff`, with the current rate in `now` and the coming low-rate hours in `cheap` |
 | `POST /api/safety/dismiss` | `{"id": "health", "dismissed": true}`: set an overnight-safety suggestion aside on every device (`auth`, `health` or `rfid`) |
 
 Example: `curl -u admin:PASSWORD -H 'Content-Type: application/json' -d '{"amps":10}' http://pi:8080/api/chargers/garage/limit`

@@ -224,9 +224,13 @@
   fieldset.tar { border: 0; margin: 0 0 18px; padding: 0; min-width: 0; }
   fieldset.tar legend { font-weight: 600; padding: 0; margin-bottom: 8px; }
   .tar-windows { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 8px; }
-  .tar-windows li { display: flex; align-items: center; gap: 8px; }
-  .tar-windows input[type=time] { flex: 1 1 0; min-width: 0; padding-inline: 8px; }
-  .tar-windows button { flex: none; width: 44px; padding: 0; display: inline-grid; place-items: center; }
+  .tar-windows { gap: 14px; }
+  .tar-windows li { display: grid; gap: 6px; }
+  .tar-times { display: flex; align-items: center; gap: 8px; }
+  .tar-times input[type=time] { flex: 1 1 0; min-width: 0; padding-inline: 8px; }
+  .tar-times button { flex: none; width: 44px; padding: 0; display: inline-grid; place-items: center; }
+  .tar-days { display: flex; gap: 4px; }
+  .tar-days button.chip { flex: 1 1 0; min-width: 0; min-height: 40px; padding: 0 2px; font-size: 14px; }
   .tar-prices { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
   .tar-prices label { display: grid; gap: 4px; font-size: 14px; font-weight: 550; }
   .form-error { color: var(--bad); font-weight: 550; margin: 12px 0 0; }
@@ -382,8 +386,9 @@ const SERVER_CS = [
   [/^could not save: (.*)$/s, "nepodařilo se uložit: $1"],
   [/^Start charging on plug-in$/, "Nabíjet po připojení auta"],
   [/^charging only in cheap hours needs at least one cheap window$/, "nabíjení jen v nízkém tarifu potřebuje aspoň jedno okno nízkého tarifu"],
-  [/^the cheap windows cover the whole day$/, "okna nízkého tarifu pokrývají celý den"],
-  [/^the window (\S+) has no length$/, "okno $1 nemá žádnou délku"],
+  [/^the cheap windows cover the whole week$/, "okna nízkého tarifu pokrývají celý týden"],
+  [/^days must be a non-empty list.*$/, "každé okno musí mít aspoň jeden den"],
+  [/^windows must be a list of at most (\d+).*$/, "oken nízkého tarifu může být nejvýš $1"],
   [/^(.*) is not a time like 22:00$/, "$1 není čas ve tvaru 22:00"],
   [/^Accept any RFID card while offline$/, "Přijmout bez Pi jakoukoli RFID kartu"],
 ];
@@ -658,8 +663,10 @@ const CS = {
   "Prices per kWh": "Ceny za kWh", "Low rate": "Nízký tarif", "High rate": "Vysoký tarif", "Currency": "Měna",
   "Used to show what each session cost. Leave them empty if you don't want costs.":
     "Slouží k výpočtu ceny každého nabíjení. Pokud ceny nechcete, nechte pole prázdná.",
-  "The same hours every day, in the Pi's time. A window that ends before it starts runs past midnight, like 22:00–06:00.":
-    "Stejné hodiny každý den, podle času Pi. Okno, které končí dřív, než začne, přechází přes půlnoc, například 22:00–06:00.",
+  "Pick the days for each window. Times are the Pi's. A window that ends before it starts runs past midnight and belongs to the day it starts on: 22:00–06:00 on Friday ends Saturday morning. The same start and end, like 00:00–00:00, is the whole day.":
+    "U každého okna vyberte dny. Časy jsou podle Pi. Okno, které končí dřív, než začíná, přechází přes půlnoc a patří ke dni, kdy začíná: 22:00–06:00 v pátek končí v sobotu ráno. Stejný začátek a konec, například 00:00–00:00, znamená celý den.",
+  "Days for {from}–{to}": "Dny pro {from}–{to}",
+  "Pick at least one day for every window.": "U každého okna vyberte aspoň jeden den.",
   "Charge only at the low rate": "Nabíjet jen v nízkém tarifu",
   "At the high rate the Pi pauses charging until the low rate starts. Charge now overrides it until the next high-rate period.":
     "Ve vysokém tarifu Pi nabíjení pozastaví, dokud nezačne nízký tarif. Tlačítko Nabíjet hned to zruší až do dalšího vysokého tarifu.",
@@ -1370,11 +1377,25 @@ function renderMore(c) {
   </details>`;
 }
 
+// Weekdays, Monday = 0 (as on the server). Names come from the browser in the page's language.
+const dayName = d => new Date(2024, 0, 1 + d).toLocaleDateString(locale(), {weekday: "short"});
+const EVERY_DAY = [0, 1, 2, 3, 4, 5, 6];
+// "Mon–Fri", "Sat–Sun", "Mon, Wed"; empty for every day.
+function fmtDays(days) {
+  if (!days || days.length === 7) return "";
+  const runs = [];
+  for (const d of [...days].sort()) {
+    const last = runs[runs.length - 1];
+    if (last && d === last[1] + 1) last[1] = d; else runs.push([d, d]);
+  }
+  return runs.map(([a, b]) => a === b ? dayName(a) : b === a + 1 ? `${dayName(a)}, ${dayName(b)}` : `${dayName(a)}–${dayName(b)}`).join(", ");
+}
+
 function tariffSummary() {
   const T = tariff();
   if (!T) return t("Not set. Enter your low-rate hours and prices to charge only at the low rate and see what each session cost.");
   const money = p => fmtMoney(p, T.currency);
-  return t("Low rate {hours}.", {hours: T.windows.map(w => `${w.start}–${w.end}`).join(", ")}) +
+  return t("Low rate {hours}.", {hours: T.windows.map(w => `${w.start}–${w.end}` + (fmtDays(w.days) ? ` (${fmtDays(w.days)})` : "")).join(", ")}) +
     (T.price_low != null && T.price_high != null ? t(" Low {low}, high {high} per kWh.", {low: money(T.price_low), high: money(T.price_high)}) : "") +
     (T.auto ? t(" Charges only at the low rate.") : t(" Charges at any time."));
 }
@@ -1805,7 +1826,7 @@ $("#cfg-body").addEventListener("click", async e => {
 let tarDraft = null;
 function openTariff() {
   const T = state.tariff || {};
-  tarDraft = {windows: T.windows?.length ? T.windows.map(w => ({...w})) : [{start: "22:00", end: "06:00"}],
+  tarDraft = {windows: T.windows?.length ? T.windows.map(w => ({...w, days: [...(w.days || EVERY_DAY)]})) : [{start: "22:00", end: "06:00", days: [...EVERY_DAY]}],
               price_low: T.price_low ?? null, price_high: T.price_high ?? null, currency: T.currency || "Kč", auto: !!T.auto};
   renderTariff();
   $("#tar-dlg").showModal();
@@ -1814,14 +1835,18 @@ function renderTariff(error = "") {
   const d = tarDraft, mins = state.failsafe.lease_minutes;
   const price = (key, label) => `<label>${label}<input type="number" min="0" step="0.01" inputmode="decimal" data-p="${key}" value="${d[key] ?? ""}"></label>`;
   $("#tar-form").innerHTML = `
-    <p class="hint" style="margin:0 0 14px">${t("The same hours every day, in the Pi's time. A window that ends before it starts runs past midnight, like 22:00–06:00.")}</p>
+    <p class="hint" style="margin:0 0 14px">${t("Pick the days for each window. Times are the Pi's. A window that ends before it starts runs past midnight and belongs to the day it starts on: 22:00–06:00 on Friday ends Saturday morning. The same start and end, like 00:00–00:00, is the whole day.")}</p>
     <fieldset class="tar"><legend>${t("Low-rate hours")}</legend>
       <ul class="tar-windows">${d.windows.map((w, i) => `<li>
-        <input type="time" data-w="${i}" data-f="start" value="${esc(w.start)}" aria-label="${t("From")}">
-        <span aria-hidden="true">–</span>
-        <input type="time" data-w="${i}" data-f="end" value="${esc(w.end)}" aria-label="${t("To|time")}">
-        <button type="button" class="quiet" data-rm="${i}" aria-label="${t("Remove {from}–{to}", {from: esc(w.start), to: esc(w.end)})}">${icon("x")}</button></li>`).join("")}</ul>
-      ${d.windows.length < 6 ? `<button type="button" data-add>${t("Add hours")}</button>` : ""}
+        <div class="tar-times">
+          <input type="time" data-w="${i}" data-f="start" value="${esc(w.start)}" aria-label="${t("From")}">
+          <span aria-hidden="true">–</span>
+          <input type="time" data-w="${i}" data-f="end" value="${esc(w.end)}" aria-label="${t("To|time")}">
+          <button type="button" class="quiet" data-rm="${i}" aria-label="${t("Remove {from}–{to}", {from: esc(w.start), to: esc(w.end)})}">${icon("x")}</button>
+        </div>
+        <div class="tar-days" role="group" aria-label="${t("Days for {from}–{to}", {from: esc(w.start), to: esc(w.end)})}">${EVERY_DAY.map(day =>
+          `<button type="button" class="chip" data-w="${i}" data-day="${day}" aria-pressed="${w.days.includes(day)}">${esc(dayName(day))}</button>`).join("")}</div></li>`).join("")}</ul>
+      ${d.windows.length < 14 ? `<button type="button" data-add>${t("Add hours")}</button>` : ""}
     </fieldset>
     <fieldset class="tar"><legend>${t("Prices per kWh")}</legend>
       <div class="tar-prices">${price("price_low", t("Low rate"))}${price("price_high", t("High rate"))}
@@ -1846,7 +1871,13 @@ $("#tar-form").addEventListener("click", e => {
   const b = e.target.closest("button");
   if (!b) return;
   if (b.dataset.cancel != null) return $("#tar-dlg").close();
-  if (b.dataset.add != null) { tarDraft.windows.push({start: "", end: ""}); renderTariff();
+  if (b.dataset.day != null) {
+    const w = tarDraft.windows[+b.dataset.w], day = +b.dataset.day;
+    w.days = w.days.includes(day) ? w.days.filter(x => x !== day) : [...w.days, day].sort();
+    renderTariff();
+    return $("#tar-form").querySelector(`[data-w="${b.dataset.w}"][data-day="${day}"]`).focus();
+  }
+  if (b.dataset.add != null) { tarDraft.windows.push({start: "", end: "", days: [...EVERY_DAY]}); renderTariff();
     return $("#tar-form").querySelector(`[data-w="${tarDraft.windows.length - 1}"]`).focus(); }
   if (b.dataset.rm != null) { tarDraft.windows.splice(+b.dataset.rm, 1); renderTariff(); $("#tar-form [data-add]")?.focus(); }
 });
@@ -1854,6 +1885,7 @@ $("#tar-form").addEventListener("submit", async e => {
   e.preventDefault();
   const d = tarDraft;
   if (d.windows.some(w => !w.start || !w.end)) return renderTariff(t("Fill in both times of every window."));
+  if (d.windows.some(w => !w.days.length)) return renderTariff(t("Pick at least one day for every window."));
   if (d.auto && !d.windows.length) return renderTariff(t("Add at least one low-rate window, or turn off Charge only at the low rate."));
   const btn = $("#tar-form [type=submit]");
   btn.disabled = true;

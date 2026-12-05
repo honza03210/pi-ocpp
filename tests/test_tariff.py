@@ -39,7 +39,7 @@ class TariffTests(unittest.TestCase):
 
     def test_windows_are_checked(self):
         for bad in ({"windows": [{"start": "25:00", "end": "06:00"}]},
-                    {"windows": [{"start": "22:00", "end": "22:00"}]},
+                    {"windows": [{"start": "22:00", "end": "22:00"}]},     # every day, all day: the whole week
                     {"windows": [{"start": "00:00", "end": "12:00"}, {"start": "12:00", "end": "00:00"}]},
                     {"auto": True},
                     {"windows": [], "price_low": "3"},
@@ -67,6 +67,41 @@ class TariffTests(unittest.TestCase):
         spans = t.cheap_spans(local(0, "12:00"), hours=24)
         self.assertEqual(spans, [(local(0, "13:00"), local(0, "16:00")), (local(0, "22:00"), local(1, "06:00"))])
         self.assertEqual(t.cheap_minutes(), 11 * 60)
+
+    def test_windows_on_chosen_days(self):
+        # Weekdays 22:00-06:00 (each night belongs to the day it starts on), weekends all day long.
+        t = Tariff.from_dict({"windows": [{"start": "22:00", "end": "06:00", "days": [0, 1, 2, 3, 4]},
+                                          {"start": "00:00", "end": "23:59", "days": [5, 6]}]})
+        friday = next(d for d in range(7) if local(d, "12:00").astimezone().weekday() == 4)
+        self.assertFalse(t.is_cheap(local(friday, "12:00")))
+        self.assertTrue(t.is_cheap(local(friday, "23:00")))
+        self.assertTrue(t.is_cheap(local(friday + 1, "03:00")))      # Friday's night, on Saturday
+        self.assertTrue(t.is_cheap(local(friday + 1, "15:00")))      # Saturday
+        self.assertFalse(t.is_cheap(local(friday + 3, "05:00")))     # Monday early: Sunday has no night window
+        self.assertTrue(t.is_cheap(local(friday + 3, "23:00")))      # Monday night
+        self.assertFalse(t.is_cheap(local(friday + 2, "23:59") + timedelta(seconds=30)))  # Sunday 23:59-24:00
+        spans = t.cheap_spans(local(friday, "20:00"), hours=12)
+        self.assertEqual(spans, [(local(friday, "22:00"), local(friday + 1, "08:00"))])
+
+    def test_days_are_checked_and_default_to_every_day(self):
+        old = Tariff.from_dict({"windows": [{"start": "22:00", "end": "06:00"}]})
+        self.assertEqual(old.to_dict()["windows"], [{"start": "22:00", "end": "06:00", "days": [0, 1, 2, 3, 4, 5, 6]}])
+        self.assertEqual(Tariff.from_dict(old.to_dict()), old)
+        for days in ([], [7], ["mon"], [True], "0,1"):
+            with self.assertRaises(ValueError, msg=days):
+                Tariff.from_dict({"windows": [{"start": "22:00", "end": "06:00", "days": days}]})
+        self.assertEqual(Tariff.from_dict({"windows": [{"start": "22:00", "end": "06:00", "days": [4, 0, 4]}]})
+                         .to_dict()["windows"][0]["days"], [0, 4])
+        # The same start and end: a whole day, from that time.
+        monday = next(d for d in range(1, 8) if local(d, "12:00").astimezone().weekday() == 0)
+        whole = Tariff.from_dict({"windows": [{"start": "00:00", "end": "00:00", "days": [0]}]})
+        self.assertEqual(whole.cheap_spans(local(monday - 1, "12:00"), hours=48),
+                         [(local(monday, "00:00"), local(monday + 1, "00:00"))])
+        with self.assertRaises(ValueError):
+            Tariff.from_dict({"windows": [{"start": "00:00", "end": "12:00"}, {"start": "12:00", "end": "00:00"}]})
+        # Every day of the week but Sunday all day is fine.
+        Tariff.from_dict({"windows": [{"start": "00:00", "end": "12:00", "days": [0, 1, 2, 3, 4, 5]},
+                                      {"start": "12:00", "end": "00:00", "days": [0, 1, 2, 3, 4, 5]}]})
 
     def test_cost(self):
         t = Tariff(price_low=2.5, price_high=6.0)
@@ -208,7 +243,8 @@ class TariffApiTests(SimTestCase):
         self.assertEqual(r.status, 200)
         state = await (await self.client.get("/api/state", headers=self.auth)).json()
         t = state["tariff"]
-        self.assertEqual((t["windows"], t["price_low"], t["auto"]), ([{"start": "22:00", "end": "06:00"}], 2.4, True))
+        self.assertEqual((t["windows"], t["price_low"], t["auto"]),
+                         ([{"start": "22:00", "end": "06:00", "days": [0, 1, 2, 3, 4, 5, 6]}], 2.4, True))
         self.assertIn(t["now"]["cheap"], (True, False))
         self.assertTrue(t["cheap"])
         self.assertEqual(await self.cs.store.get_setting("tariff"), Tariff.from_dict(t).dumps())

@@ -1,9 +1,11 @@
 """A two-rate electricity tariff: cheap hours (low rate) and the rest (high rate).
 
-The cheap hours are the same windows every day, in the Pi's local time, such as
-22:00-06:00 and 13:00-15:00 for a Czech two-rate tariff. A window whose end is
-not after its start runs past midnight. With `auto` on, the server holds charging
-off in the expensive hours (see Charger.apply_tariff).
+The cheap hours are windows in the Pi's local time, such as 22:00-06:00 and
+13:00-15:00 for a Czech two-rate tariff, each on chosen weekdays (every day
+unless it says otherwise). A window whose end is not after its start runs past
+midnight and belongs to the day it starts on: 22:00-06:00 on Friday ends on
+Saturday morning. The same start and end is a whole day (24 hours from the start). With `auto` on, the server holds charging off in the expensive
+hours (see Charger.apply_tariff).
 """
 from __future__ import annotations
 
@@ -14,6 +16,9 @@ from datetime import date, datetime, time, timedelta, timezone
 
 KEY = "tariff"            # settings key in the database
 _HHMM = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+EVERY_DAY = (0, 1, 2, 3, 4, 5, 6)   # Monday = 0, as datetime.weekday()
+MAX_WINDOWS = 14
+DAY = 24 * 60
 
 
 def _minutes(text) -> int:
@@ -27,6 +32,15 @@ def _hhmm(minutes: int) -> str:
     return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
 
+def _days(value) -> tuple[int, ...]:
+    if value is None:
+        return EVERY_DAY
+    if not isinstance(value, list) or not value or \
+            any(isinstance(d, bool) or not isinstance(d, int) or not 0 <= d <= 6 for d in value):
+        raise ValueError("days must be a non-empty list of weekdays, 0 (Monday) to 6 (Sunday)")
+    return tuple(sorted(set(value)))
+
+
 def _price(value, name) -> float | None:
     if value is None or value == "":
         return None
@@ -37,7 +51,8 @@ def _price(value, name) -> float | None:
 
 @dataclass
 class Tariff:
-    windows: list[tuple[int, int]] = field(default_factory=list)  # (start, end) minutes after midnight
+    # (start, end, days): minutes after midnight, and the weekdays it starts on (Monday = 0)
+    windows: list[tuple[int, int, tuple[int, ...]]] = field(default_factory=list)
     price_low: float | None = None      # per kWh in the cheap hours
     price_high: float | None = None     # per kWh in the other hours
     currency: str = "Kč"
@@ -50,16 +65,14 @@ class Tariff:
         if not isinstance(d, dict):
             raise ValueError("expected a JSON object")
         raw = d.get("windows") or []
-        if not isinstance(raw, list) or len(raw) > 6:
-            raise ValueError("windows must be a list of at most 6 {start, end} pairs")
+        if not isinstance(raw, list) or len(raw) > MAX_WINDOWS:
+            raise ValueError(f"windows must be a list of at most {MAX_WINDOWS} {{start, end, days}}")
         windows = []
         for w in raw:
             if not isinstance(w, dict):
                 raise ValueError("each window needs a start and an end, like 22:00 and 06:00")
             start, end = _minutes(w.get("start")), _minutes(w.get("end"))
-            if start == end:
-                raise ValueError(f"the window {_hhmm(start)}-{_hhmm(end)} has no length")
-            windows.append((start, end))
+            windows.append((start, end, _days(w.get("days"))))
         auto = d.get("auto", False)
         if not isinstance(auto, bool):
             raise ValueError("auto must be true or false")
@@ -70,8 +83,8 @@ class Tariff:
             raise ValueError("currency must be a short text such as Kč")
         t = cls(sorted(windows), _price(d.get("price_low"), "price_low"),
                 _price(d.get("price_high"), "price_high"), currency.strip() or "Kč", auto)
-        if t.cheap_minutes() >= 24 * 60:
-            raise ValueError("the cheap windows cover the whole day")
+        if t.cheap_minutes() >= DAY:
+            raise ValueError("the cheap windows cover the whole week")
         return t
 
     @classmethod
@@ -83,7 +96,7 @@ class Tariff:
             return cls()
 
     def to_dict(self) -> dict:
-        return {"windows": [{"start": _hhmm(a), "end": _hhmm(b)} for a, b in self.windows],
+        return {"windows": [{"start": _hhmm(a), "end": _hhmm(b), "days": list(days)} for a, b, days in self.windows],
                 "price_low": self.price_low, "price_high": self.price_high,
                 "currency": self.currency, "auto": self.auto}
 
@@ -94,15 +107,16 @@ class Tariff:
     def configured(self) -> bool:
         return bool(self.windows)
 
-    def cheap_minutes(self) -> int:
-        """How much of a day is cheap (overlapping windows counted once)."""
-        day = [False] * (24 * 60)
-        for a, b in self.windows:
-            m = a
-            while m != b:
-                day[m] = True
-                m = (m + 1) % (24 * 60)
-        return sum(day)
+    def cheap_minutes(self) -> float:
+        """How much of an average day is cheap (overlapping windows counted once)."""
+        week = [False] * (7 * DAY)
+        for a, b, days in self.windows:
+            length = (b - a) % DAY or DAY
+            for d in days:
+                first = d * DAY + a
+                for m in range(first, first + length):
+                    week[m % (7 * DAY)] = True
+        return sum(week) / 7
 
     # -- time ---------------------------------------------------------------------
     def cheap_spans(self, start: datetime, hours: float = 48) -> list[tuple[datetime, datetime]]:
@@ -113,7 +127,9 @@ class Tariff:
         spans = []
         for d in range(-1, int(hours // 24) + 2):
             day = local_day + timedelta(days=d)
-            for a, b in self.windows:
+            for a, b, days in self.windows:
+                if day.weekday() not in days:
+                    continue
                 s = _local(day, a)
                 e = _local(day if b > a else day + timedelta(days=1), b)
                 if e > start and s < end:
