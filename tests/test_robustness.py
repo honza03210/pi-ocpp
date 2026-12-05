@@ -20,8 +20,8 @@ from websockets.exceptions import InvalidStatus
 
 from test_sim import CID, SimTestCase, eventually  # noqa: E402  (also sets up sys.path)
 
-from app import Config, ConfigError, fail_url  # noqa: E402
-from chargepoint import Charger  # noqa: E402
+from app import Config, ConfigError, ensure_ui_password, fail_url  # noqa: E402
+from chargepoint import Charger, lease_renew_interval  # noqa: E402
 from sim_charger import Wallbox  # noqa: E402
 from store import MIGRATIONS, AsyncStore, Store  # noqa: E402
 
@@ -357,6 +357,47 @@ class StoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(threads), 1)
         self.assertNotEqual(threads, {threading.main_thread().name})
         store.close()
+
+
+
+class UiPasswordTests(unittest.TestCase):
+    """18. A generated UI password is made once, kept private, and reused."""
+
+    def test_generated_once_and_reused(self):
+        import os
+        import stat
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            db = str(Path(tmp) / "ocpp.db")
+            pw, path, created = ensure_ui_password(db)
+            self.assertTrue(created)
+            self.assertGreaterEqual(len(pw), 16)
+            self.assertEqual(path, Path(tmp).resolve() / "ui_password")
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+            again, _, created = ensure_ui_password(db)
+            self.assertEqual((again, created), (pw, False))
+
+
+class LeaseIntervalTests(unittest.TestCase):
+    """20. Renewals come often enough for short leases too."""
+
+    def test_quarter_of_the_lease(self):
+        self.assertEqual(lease_renew_interval(1), 15)
+        self.assertEqual(lease_renew_interval(5), 75)
+        self.assertEqual(lease_renew_interval(60), 900)
+
+
+class NamelessConfigKeyTests(SimTestCase):
+    """19. A configuration key without a name doesn't break the configuration list."""
+
+    async def test_nameless_keys_are_left_out(self):
+        await self.start_server()
+        box = Wallbox()
+        box.config[""] = ["x", False]
+        await self.connect_sim(box=box)
+        keys = [k["key"] for k in (await self.charger.get_configuration())["keys"]]
+        self.assertNotIn("", keys)
+        self.assertIn("HeartbeatInterval", keys)
 
 
 if __name__ == "__main__":

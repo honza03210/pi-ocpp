@@ -97,6 +97,12 @@ def pick(d, *keys, default=None):
     return default
 
 
+def lease_renew_interval(lease_minutes: int) -> float:
+    """Seconds between renewals: a quarter of the lease, so three renewals in a row
+    can fail before the charger drops the limit (1 min lease -> every 15 s)."""
+    return lease_minutes * 60 / 4
+
+
 def parse_ts(value) -> datetime | None:
     """An OCPP timestamp as an aware datetime, or None if missing or unreadable."""
     if not isinstance(value, str) or not value:
@@ -233,7 +239,7 @@ class Charger(_ChargePoint):
             log.exception("%s: safety check failed", self.id)
 
     def lease_renew_seconds(self) -> float:
-        return max(60.0, self.cfg.limit_lease_minutes * 60 / 4)
+        return lease_renew_interval(self.cfg.limit_lease_minutes)
 
     async def lease_loop(self):
         """Keep renewing the current limit while we're connected.
@@ -255,7 +261,8 @@ class Charger(_ChargePoint):
                     await self.renew_limit()
             except Exception:
                 log.exception("%s: limit renewal crashed; retrying", self.id)
-            await asyncio.sleep(self.LEASE_TICK_S)
+            # Check at least twice per renewal interval, so a short lease is renewed in time.
+            await asyncio.sleep(min(self.LEASE_TICK_S, self.lease_renew_seconds() / 2))
 
     async def renew_limit(self) -> bool:
         """Send the current limit again (lease renewal, re-apply after boot).
@@ -616,7 +623,8 @@ class Charger(_ChargePoint):
         res = await self._request(call.GetConfiguration())
         keys = [{"key": pick(k, "key"), "readonly": bool(pick(k, "readonly")),
                  "value": pick(k, "value")} for k in (res.configuration_key or [])]
-        keys.sort(key=lambda k: k["key"] or "")
+        keys = [k for k in keys if isinstance(k["key"], str) and k["key"]]  # nameless: can't be changed
+        keys.sort(key=lambda k: k["key"])
         for k in keys:
             if k["key"] == "NumberOfConnectors":
                 try:

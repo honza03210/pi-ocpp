@@ -156,7 +156,7 @@ pointing at the Pi's local IP.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `UI_USER` / `UI_PASSWORD` | `admin` / generated | Web UI login |
+| `UI_USER` / `UI_PASSWORD` | `admin` / generated | Web UI login. If the password is empty, one is generated once and saved in `ui_password` next to the database (never written to the log) |
 | `MIN_AMPS` / `MAX_AMPS` | 6 / 16 | Range of the limit slider (0 A = pause is always allowed) |
 | `OCPP_PORT` / `WEB_PORT` | 9000 / 8080 | Ports |
 | `DB_PATH` | `ocpp.db` (under systemd: `/var/lib/ocpp-server/ocpp.db`) | SQLite file |
@@ -168,7 +168,7 @@ pointing at the Pi's local IP.
 | `REAPPLY_LIMIT` | 1 | After the charger reboots: 1 = put the saved limit back, 0 = remove it |
 | `REQUIRE_CLOCK_SYNC` | 1 | Hold limits back until NTP has set the Pi's clock (see below) |
 | `HEARTBEAT_INTERVAL` | 60 | Seconds, sent to the charger on boot |
-| `LIMIT_LEASE_MINUTES` | 60 | Limits/pauses expire on the charger this long after the Pi stops renewing them (0 = never, not fail-safe) |
+| `LIMIT_LEASE_MINUTES` | 60 | Limits/pauses expire on the charger this long after the Pi stops renewing them (0 = never, not fail-safe). Renewed every quarter of this |
 | `HEALTHCHECK_URL` | empty | Uptime monitor ping URL (e.g. healthchecks.io) for phone alerts |
 | `HEALTHCHECK_INTERVAL` / `HEALTHCHECK_GRACE` | 60 / 300 | Ping every N s; report a failure when a charger (any in `ALLOWED_CHARGERS`, or any that connected since the server started) has been offline for N s |
 
@@ -197,6 +197,7 @@ All endpoints use the same Basic auth as the UI. POST bodies must be `applicatio
 | `POST /api/chargers/{id}/trigger` | `{"message": "MeterValues"}` |
 | `GET /api/chargers/{id}/config` | |
 | `POST /api/chargers/{id}/config` | `{"key": "...", "value": "..."}` |
+| `POST /api/chargers/{id}/safety-check` | `{}` (re-runs the overnight safety check) |
 | `GET /api/chargers/{id}/log` | |
 
 Example: `curl -u admin:PASSWORD -H 'Content-Type: application/json' -d '{"amps":10}' http://pi:8080/api/chargers/garage/limit`

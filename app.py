@@ -154,6 +154,22 @@ class ConfigError(ValueError):
         self.errors = errors
 
 
+def ensure_ui_password(db_path: str) -> tuple[str, Path, bool]:
+    """UI_PASSWORD not set: use the one saved next to the database, or make one and
+    save it there (readable only by this user). Returns (password, file, created).
+    The password itself never goes into the log, which systemd keeps."""
+    path = Path(db_path).resolve().parent / "ui_password"
+    try:
+        return path.read_text().strip(), path, False
+    except FileNotFoundError:
+        pass
+    password = secrets.token_urlsafe(12)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(password + "\n")
+    return password, path, True
+
+
 def sd_notify(message: str) -> None:
     """Tell systemd we're alive (Type=notify + WatchdogSec). No-op elsewhere."""
     addr = os.environ.get("NOTIFY_SOCKET")
@@ -436,9 +452,11 @@ async def main() -> None:
         sys.exit(EX_CONFIG)
     logging.getLogger().setLevel(os.environ.get("LOG_LEVEL", "INFO").strip().upper() or "INFO")
     if not cfg.ui_password:
-        cfg.ui_password = secrets.token_urlsafe(9)
-        log.warning("UI_PASSWORD not set; generated one for this run: user=%s password=%s",
-                    cfg.ui_user, cfg.ui_password)
+        cfg.ui_password, pw_file, created = ensure_ui_password(cfg.db_path)
+        log.warning("UI_PASSWORD not set; %s the web UI password in %s (user %s)",
+                    "generated and saved" if created else "using", pw_file, cfg.ui_user)
+        if sys.stderr.isatty():   # a terminal, not the journal: fine to show it
+            print(f"Web UI login: {cfg.ui_user} / {cfg.ui_password}", file=sys.stderr)
     store = AsyncStore(Store(cfg.db_path))
     cs = CentralSystem(cfg, store)
     if not cfg.charger_password:
