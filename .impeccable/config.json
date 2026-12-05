@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "static/index.html"
+        ],
+        "createdAt": "2026-12-05T13:58:13.932Z",
+        "reason": "Claude triage: the dominant heading is the 24px .headline h3 rendered by the page script, which the static scan doesn't see; the page header and card names are deliberately quiet (15px) in the calm status design"
+      }
+    ]
+  }
+}
