@@ -127,7 +127,7 @@ back to plain full-power charging. Four parts make this work:
 |---|---|
 | **Charger starts on plug-in** (free vend / autostart / no authorization) | A car plugged in later still starts charging |
 | **Expiring limits** (`LIMIT_LEASE_MINUTES`, default 60) | A pause or low limit expires on the charger within 60 min, then it charges at full power |
-| **Phone alert** (`HEALTHCHECK_URL`) | You get a notification within a few minutes |
+| **Phone alert** (uptime monitor, in **Notifications** or `HEALTHCHECK_URL`) | You get a notification within a few minutes |
 | **Watchdogs** (installed by `install.sh`) | A frozen app is restarted, and a frozen Pi is rebooted |
 
 The overnight safety line on each charger (below the limit) sums these up, e.g. "Charges
@@ -207,6 +207,26 @@ reports a failure.
 A session that's already running keeps going if the Pi crashes. The charger reports
 the meter data once the Pi is back.
 
+## Phone notifications
+
+**More → Notifications** sends short messages to your phone through
+[ntfy](https://ntfy.sh), a free app (Google Play, F-Droid, App Store):
+
+1. Press **Make a private address**: a long random topic on ntfy.sh. Anyone who knows
+   the topic name can read its messages, so keep it random.
+2. In the ntfy app, tap **+** and subscribe to that topic name.
+3. Press **Send a test**, then **Save**.
+
+What it sends: a session finished (energy, time, cost), the charger offline for 5
+minutes (and when it's back), a fault the charger reports, and a car that still isn't
+charging 10 minutes after the low rate starts or a pause ends. An ntfy server of your
+own works too: enter its address and topic instead.
+
+A Pi that is down can't send anything, so for that an outside uptime monitor watches
+it: create a check at [healthchecks.io](https://healthchecks.io) (period 1 minute,
+grace 5 minutes), paste its ping address in the same dialog, and let healthchecks.io
+alert you (it can send to the same ntfy topic).
+
 ## 5. Remote access: use Tailscale, don't forward ports
 
 Don't forward ports 8080/9000 on your router. Install [Tailscale](https://tailscale.com)
@@ -240,7 +260,8 @@ pointing at the Pi's local IP.
 | `REQUIRE_CLOCK_SYNC` | 1 | Hold limits back until NTP has set the Pi's clock once since boot (see above) |
 | `HEARTBEAT_INTERVAL` | 60 | Seconds, sent to the charger on boot |
 | `LIMIT_LEASE_MINUTES` | 60 | Limits/pauses expire on the charger this long after the Pi stops renewing them (0 = never, not fail-safe). Renewed every quarter of this |
-| `HEALTHCHECK_URL` | empty | Uptime monitor ping URL (e.g. healthchecks.io) for phone alerts |
+| `HEALTHCHECK_URL` | empty | Uptime monitor ping URL (e.g. healthchecks.io) for phone alerts; can also be entered in the web page (Notifications) |
+| `NOTIFY_LANG` | `cs` | Language of the phone notifications: `cs` or `en` |
 | `MORNING_HOUR` | 7 | The UI's evening estimate: how much more the car gets by this hour |
 | `BATTERY_KWH` | empty | The car's usable battery. The estimate never shows more, and with the car's charge level it shows when it'll be full |
 | `HEALTHCHECK_INTERVAL` / `HEALTHCHECK_GRACE` | 60 / 300 | Ping every N s; report a failure when a charger (any in `ALLOWED_CHARGERS`, or any that connected since the server started) has been offline for N s |

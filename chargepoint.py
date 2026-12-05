@@ -19,6 +19,7 @@ from ocpp.routing import on
 from ocpp.v16 import ChargePoint as _ChargePoint
 from ocpp.v16 import call, call_result
 
+import notify as notify_mod
 from tariff import Tariff
 
 log = logging.getLogger("ocpp-server")
@@ -269,6 +270,10 @@ class Charger(_ChargePoint):
         self.free_vend_tags: set[str] = set()     # idTags the charger uses for free vend
         self.offline_since: float | None = None   # monotonic time the connection ended
         self.rate_key: str | None = None          # a writable ChargeRate-like configuration key
+        self.notifier = None                      # notify.Notifier, set by the CentralSystem
+        self.on_fault = None                      # CentralSystem.fault: reports a fault once
+        self.offline_at: datetime | None = None   # when the connection ended
+        self.offline_reported = False             # the "offline" notification went out
         self._method: str | None = None           # "profile" or "rate", decided once per connection
         self._rate_stops: dict[int, float] = {}   # connector id -> monotonic time of our last stop
 
@@ -323,6 +328,24 @@ class Charger(_ChargePoint):
         return f"tariff_handled:{self.id}"
 
     # -- traffic log --------------------------------------------------------
+    def _notify(self, kind: str, **values) -> None:
+        if self.notifier is not None:
+            spawn(self.notifier.event(kind, cid=self.id, **values))
+
+    async def _check_charging(self, why: str) -> None:
+        """A pause just ended: a car waiting at the charger should now draw power.
+        If it still doesn't after a while, say so (a car that's full, SuspendedEV,
+        is fine)."""
+        await asyncio.sleep(notify_mod.NO_CHARGE_AFTER_S)
+        if not self.online or self.limit_a == 0:
+            return
+        waiting = [self.connectors.get(cid, {}).get("status") for cid in self.connector_ids()]
+        stuck = [st for st in waiting if st in ("Preparing", "Finishing", "SuspendedEVSE")]
+        if stuck and "Charging" not in waiting:
+            lang = self.notifier.lang if self.notifier else "en"
+            self._notify("no_charge", why=notify_mod.TEXT[lang][why], status=stuck[0],
+                         mins=round(notify_mod.NO_CHARGE_AFTER_S / 60))
+
     def _log(self, direction: str, text) -> None:
         text = text.decode(errors="replace") if isinstance(text, bytes) else str(text)
         if len(text) > 800:
@@ -488,10 +511,12 @@ class Charger(_ChargePoint):
             return True
         log.info("%s: the pause until %s is over; resuming", self.id, self.pause_until)
         self._log("--", f"pause until {self.pause_until} is over")
+        why = "why_tariff" if self.pause_reason == "tariff" else "why_pause"
         if self.resume_a:
             await self.set_limit(self.resume_a)
         else:
             await self.clear_limit()
+        spawn(self._check_charging(why))
         return True
 
     async def apply_tariff(self) -> str | None:
@@ -528,9 +553,9 @@ class Charger(_ChargePoint):
         return await self.set_limit(0, until=period["until"].isoformat(timespec="seconds"), reason="tariff")
 
     async def _end_tariff_pause(self) -> str:
-        if self.resume_a:
-            return await self.set_limit(self.resume_a)
-        return await self.clear_limit()
+        result = await self.set_limit(self.resume_a) if self.resume_a else await self.clear_limit()
+        spawn(self._check_charging("why_tariff"))
+        return result
 
     async def renew_limit(self) -> bool:
         """Send the current limit again (lease renewal, re-apply after boot).
@@ -685,6 +710,8 @@ class Charger(_ChargePoint):
             "info": kw.get("info") or kw.get("vendor_error_code"),
             "updated": utcnow(),
         }
+        if self.on_fault is not None:
+            self.on_fault(self.id, connector_id, status, error_code, kw.get("info") or kw.get("vendor_error_code"))
         if self.pending_availability is not None and \
                 self.disabled == (self.pending_availability == "Inoperative"):
             self.pending_availability = None      # the scheduled change happened
@@ -755,7 +782,12 @@ class Charger(_ChargePoint):
     @on("StopTransaction")
     async def on_stop_transaction(self, meter_stop, timestamp, transaction_id, **kw):
         reason = kw.get("reason") or "Local"
+        conn, tx = next(((c, t) for c, t in self.transactions.items() if t["transaction_id"] == transaction_id),
+                        (None, None))
         await self._finish_split(transaction_id, meter_stop, parse_ts(timestamp))
+        paused_by_us = time.monotonic() - self._rate_stops.get(conn, -1e9) < 120
+        if tx is not None and not paused_by_us:      # a pause stopping it is not "finished"
+            self._notify_finished(tx, meter_stop, timestamp)
         if self.tariff.auto and self._tariff_handled is not None:
             # "Charge now" was for this session: the next car waits for the cheap rate again.
             self._tariff_handled = None
@@ -813,6 +845,20 @@ class Charger(_ChargePoint):
                 await self.store.save_split(tx["transaction_id"], tx["wh_low"], tx["wh_high"], None, None)
             except sqlite3.Error as e:
                 log.warning("%s: could not save the session's energy split: %s", self.id, e)
+
+    def _notify_finished(self, tx: dict, meter_stop, timestamp) -> None:
+        try:
+            wh = float(meter_stop) - float(tx["meter_start"])
+        except (TypeError, ValueError):
+            return
+        if wh < 50:                      # plugged in and out, or a car that was already full
+            return
+        start, end = parse_ts(tx.get("start")), parse_ts(timestamp) or datetime.now(timezone.utc)
+        lang = self.notifier.lang if self.notifier else "en"
+        cost = self.tariff.cost(tx.get("wh_low"), tx.get("wh_high"))
+        self._notify("finished", kwh=notify_mod.number(wh / 1000, lang),
+                     dur=notify_mod.duration((end - start).total_seconds()) if start else "?",
+                     cost=f", {notify_mod.number(cost, lang, 2)} {self.tariff.currency}" if cost is not None else "")
 
     async def _finish_split(self, transaction_id: int, meter_stop, at: datetime | None) -> None:
         """At the end of a session: count the last energy and save what it cost."""
@@ -1170,6 +1216,7 @@ class Charger(_ChargePoint):
                 await self.remote_start(cid)
             except CommandError as e:
                 log.warning("%s: could not start charging again on connector %s: %s", self.id, cid, e)
+                self._notify("no_charge_start")
                 return "couldn't start charging again: unplug the car and plug it in"
             log.info("%s: pause over: started a session on connector %s", self.id, cid)
         return None

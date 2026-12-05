@@ -35,7 +35,9 @@ from websockets.exceptions import ConnectionClosed
 
 from chargepoint import Charger, CommandError, clock_trusted, spawn, utcnow
 from store import AsyncStore, Store
+import notify as notify_mod
 import tariff as tariff_mod
+from notify import Notifier, NotifySettings
 from tariff import Tariff
 
 log = logging.getLogger("ocpp-server")
@@ -92,6 +94,7 @@ class Config:
     healthcheck_interval: int = 60
     healthcheck_grace: int = 300        # charger may be offline this long before we report failure
     morning_hour: int = 7               # "by HH:00" in the UI's overnight estimate
+    notify_lang: str = "cs"             # language of the phone notifications (cs or en)
     battery_kwh: float = 0.0            # the car's usable battery, for the estimate (0 = unknown)
 
     @classmethod
@@ -182,8 +185,11 @@ class Config:
             healthcheck_interval=number("HEALTHCHECK_INTERVAL", 60, low=10, high=3600),
             healthcheck_grace=number("HEALTHCHECK_GRACE", 300, low=0, high=86400),
             morning_hour=number("MORNING_HOUR", 7, low=0, high=23),
+            notify_lang=text("NOTIFY_LANG", "cs").lower(),
             battery_kwh=number("BATTERY_KWH", 0.0, float, low=0, high=300),
         )
+        if cfg.notify_lang not in ("cs", "en"):
+            errors.append(f"NOTIFY_LANG={env.get('NOTIFY_LANG')!r} must be cs or en")
         if cfg.min_amps > cfg.max_amps:
             errors.append(f"MIN_AMPS ({cfg.min_amps:g}) is above MAX_AMPS ({cfg.max_amps:g})")
         if cfg.healthcheck_url and urlsplit(cfg.healthcheck_url).scheme not in ("http", "https"):
@@ -276,7 +282,7 @@ class CentralSystem:
         self.cfg = cfg
         self.store = store
         self.chargers: dict[str, Charger] = {}
-        self.health: dict = {"configured": bool(cfg.healthcheck_url)}
+        self.health: dict = {"configured": bool(cfg.healthcheck_url)}   # updated by health_loop
         self._started = time.monotonic()
         # One connection at a time sets itself up per charger id: otherwise two
         # simultaneous connections can both register, and the one registered first
@@ -284,6 +290,43 @@ class CentralSystem:
         self._setup_locks: dict[str, asyncio.Lock] = {}
         self.tariff = Tariff()          # cheap hours and prices, from the database (get_tariff)
         self._tariff_loaded = False
+        self.notifier = Notifier(cfg.notify_lang)   # settings from the database (load_notify)
+        self._faults: dict[tuple[str, int], str] = {}     # (charger, connector) -> fault already reported
+
+    async def load_notify(self) -> None:
+        try:
+            self.notifier.settings = NotifySettings.load(await self.store.get_setting(notify_mod.KEY))
+        except sqlite3.Error as e:
+            log.error("could not read the notification settings: %s", e)
+
+    async def set_notify(self, n: NotifySettings) -> None:
+        await self.store.set_setting(notify_mod.KEY, n.dumps())
+        self.notifier.settings = n
+
+    @property
+    def healthcheck_url(self) -> str:
+        """HEALTHCHECK_URL wins; otherwise the one entered in the web page."""
+        return self.cfg.healthcheck_url or self.notifier.settings.healthcheck_url
+
+    def fault(self, cid: str, connector_id: int, status: str, error_code: str | None, info) -> None:
+        """A StatusNotification: report a fault once, until the connector is fine again."""
+        key = (cid, connector_id)
+        bad = status == "Faulted" or (error_code not in (None, "", "NoError"))
+        if not bad:
+            self._faults.pop(key, None)
+            return
+        what = f"{error_code or 'Faulted'}" + (f" ({info})" if info else "")
+        if self._faults.get(key) == what:
+            return
+        self._faults[key] = what
+        spawn(self.notifier.event("fault", cid=cid, status=status, error=what))
+
+    async def _watch_offline(self, cp: Charger) -> None:
+        """Report a charger that stays away; when it comes back, handle_charger says so."""
+        await asyncio.sleep(notify_mod.OFFLINE_AFTER_S)
+        if self.chargers.get(cp.id) is cp and not cp.online:
+            cp.offline_reported = True
+            await self.notifier.event("offline", cid=cp.id, time=notify_mod.clock(cp.offline_at))
 
     async def get_tariff(self) -> Tariff:
         """The saved tariff, read once. An unreadable database means no tariff."""
@@ -311,12 +354,14 @@ class CentralSystem:
         """Ping an uptime monitor (e.g. healthchecks.io) so your phone gets an alert
         when the Pi dies: the monitor notices the pings stopped. If the Pi is fine
         but something else is wrong (see health_problem), report a failure instead."""
-        url = self.cfg.healthcheck_url
-        if not url:
-            return
         timeout = aiohttp.ClientTimeout(total=20)
         async with aiohttp.ClientSession(timeout=timeout) as session:
             while True:
+                url = self.healthcheck_url     # may be entered in the web page at any time
+                if not url:
+                    self.health = {"configured": False}
+                    await asyncio.sleep(self.cfg.healthcheck_interval)
+                    continue
                 problem = self.health_problem()
                 target = url if problem is None else fail_url(url)
                 try:
@@ -405,6 +450,8 @@ class CentralSystem:
 
         cp = Charger(cid, connection, self.cfg, self.store)
         cp.tariff = await self.get_tariff()
+        cp.notifier = self.notifier
+        cp.on_fault = self.fault
         await cp.load()
         if old is not None:
             # Charger reconnected: carry over what we knew, drop the stale socket.
@@ -445,6 +492,9 @@ class CentralSystem:
         if cp is None:
             return
         log.info("charger %s connected from %s", cid, addr)
+        if old is not None and old.offline_reported:
+            away = (datetime.now(timezone.utc) - old.offline_at).total_seconds()
+            spawn(self.notifier.event("online", cid=cid, dur=notify_mod.duration(away)))
         spawn(cp.on_connected())
         try:
             await cp.start()
@@ -453,7 +503,10 @@ class CentralSystem:
         finally:
             cp.online = False
             cp.offline_since = time.monotonic()
+            cp.offline_at = datetime.now(timezone.utc)
             log.info("charger %s disconnected", cid)
+            if cp.identified:
+                spawn(self._watch_offline(cp))
             if not cp.identified and self.chargers.get(cid) is cp:
                 # Never sent a BootNotification or StatusNotification (every charger
                 # does, and we ask for one on connect): a port scan or some other
@@ -546,6 +599,8 @@ def build_web_app(cs: CentralSystem) -> web.Application:
                          "dismissed": await dismissed(),
                          "clock_synced": clock_trusted() if cfg.require_clock_sync else None},
             "tariff": tariff_state(await cs.get_tariff()),
+            "notify": {**cs.notifier.settings.to_dict(), "env_healthcheck": bool(cfg.healthcheck_url),
+                       "last_error": cs.notifier.last_error},
             "server_time": utcnow(),
             "server": {"ip": server_ip(request), "ocpp_port": cfg.ocpp_port,
                        "tls_ports": cfg.ocpp_tls_ports},
@@ -569,6 +624,30 @@ def build_web_app(cs: CentralSystem) -> web.Application:
         except sqlite3.Error as e:
             return web.json_response({"ok": False, "error": f"could not save: {e}"}, status=500)
         return web.json_response({"ok": True, "result": tariff_state(t)})
+
+    async def save_notify(request):
+        try:
+            n = NotifySettings.from_dict(await request.json())
+        except ValueError as e:
+            return web.json_response({"ok": False, "error": f"bad request: {e}"}, status=400)
+        try:
+            await cs.set_notify(n)
+        except sqlite3.Error as e:
+            return web.json_response({"ok": False, "error": f"could not save: {e}"}, status=500)
+        return web.json_response({"ok": True, "result": n.to_dict()})
+
+    async def test_notify(request):
+        try:
+            body = await request.json()
+            url = notify_mod._url(body.get("url"), "url", required=True)
+            notify_mod.split_topic(url)
+        except (ValueError, AttributeError) as e:
+            return web.json_response({"ok": False, "error": f"bad request: {e}"}, status=400)
+        try:
+            await cs.notifier.test(url)
+        except Exception as e:
+            return web.json_response({"ok": False, "error": f"not sent: {e or type(e).__name__}"}, status=502)
+        return web.json_response({"ok": True, "result": "sent"})
 
     async def dismiss(request):
         try:
@@ -651,6 +730,8 @@ def build_web_app(cs: CentralSystem) -> web.Application:
     r.add_get("/api/state", state)
     r.add_post("/api/safety/dismiss", dismiss)
     r.add_post("/api/tariff", save_tariff)
+    r.add_post("/api/notify", save_notify)
+    r.add_post("/api/notify/test", test_notify)
     r.add_get("/api/chargers/{cid}/log", charger_log)
     r.add_post("/api/chargers/{cid}/start", command(lambda cp, b: cp.remote_start(connector(b))))
     r.add_post("/api/chargers/{cid}/stop", command(lambda cp, b: cp.remote_stop(connector(b))))
@@ -746,6 +827,7 @@ async def main() -> None:
     else:
         log.warning("LIMIT_LEASE_MINUTES=0: a limit or pause stays on the charger if the Pi dies")
 
+    await cs.load_notify()
     spawn(cs.health_loop())
     sd_notify("READY=1")
 

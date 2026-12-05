@@ -234,6 +234,8 @@
   .tar-prices { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
   .tar-prices label { display: grid; gap: 4px; font-size: 14px; font-weight: 550; }
   .form-error { color: var(--bad); font-weight: 550; margin: 12px 0 0; }
+  #ntf-form .switch { display: flex; align-items: flex-start; padding: 6px 0; min-height: 44px; }
+  #ntf-form .switch input { margin-top: 2px; flex: none; }
   .cfg .key { font-weight: 550; }
   .cfg .desc { font-weight: 550; }
   .cfg code.key { display: block; font: 12px/1.5 ui-monospace, "SF Mono", Consolas, monospace; color: var(--muted); font-weight: 400; margin-top: 2px; }
@@ -325,6 +327,10 @@
   </form>
 </dialog>
 
+<dialog id="ntf-dlg" class="tariff" aria-labelledby="ntf-h">
+  <div class="dlg-head"><h2 id="ntf-h" data-i18n>Notifications</h2><button data-close data-i18n>Close</button></div>
+  <form class="dlg-body" id="ntf-form" novalidate></form>
+</dialog>
 <dialog id="tar-dlg" class="tariff" aria-labelledby="tar-h">
   <div class="dlg-head"><h2 id="tar-h" data-i18n>Tariff</h2><button data-close data-i18n>Close</button></div>
   <form class="dlg-body" id="tar-form" novalidate></form>
@@ -386,6 +392,11 @@ const SERVER_CS = [
   [/^could not save: (.*)$/s, "nepodařilo se uložit: $1"],
   [/^Start charging on plug-in$/, "Nabíjet po připojení auta"],
   [/^charging only in cheap hours needs at least one cheap window$/, "nabíjení jen v nízkém tarifu potřebuje aspoň jedno okno nízkého tarifu"],
+  [/^url must be an http:\/\/ or https:\/\/ address$/, "adresa ntfy musí začínat http:// nebo https://"],
+  [/^healthcheck_url must be an http:\/\/ or https:\/\/ address$/, "adresa sledování musí začínat http:// nebo https://"],
+  [/^the ntfy address must end in a topic name.*$/, "adresa ntfy musí končit názvem tématu, například https://ntfy.sh/moje-tema"],
+  [/^url is empty$/, "adresa ntfy je prázdná"],
+  [/^not sent: (.*)$/s, "neodesláno: $1"],
   [/^the cheap windows cover the whole week$/, "okna nízkého tarifu pokrývají celý týden"],
   [/^days must be a non-empty list.*$/, "každé okno musí mít aspoň jeden den"],
   [/^windows must be a list of at most (\d+).*$/, "oken nízkého tarifu může být nejvýš $1"],
@@ -657,6 +668,34 @@ const CS = {
   "Couldn't save that": "Nepodařilo se uložit", "Change a charger setting?": "Změnit nastavení nabíječky?", "Change it": "Změnit",
   "{key} will be set to {value}.": "{key} se nastaví na {value}.", "Changed {key} to {value}": "{key} změněno na {value}",
   "Couldn't change {key}": "{key} se nepodařilo změnit",
+  // notifications
+  "Notifications": "Upozornění", "Notifications…": "Upozornění…",
+  "Charging finished, with the energy and the cost": "Nabíjení skončilo, s energií a cenou",
+  "The charger is offline for 5 minutes, and when it's back": "Nabíječka je 5 minut offline, a když se vrátí",
+  "The charger reports a fault": "Nabíječka hlásí poruchu",
+  "The car isn't charging 10 minutes after the low rate starts or a pause ends": "Auto nenabíjí ani 10 minut po začátku nízkého tarifu nebo konci pauzy",
+  "Sent to ntfy topic {topic}.": "Posílají se do tématu ntfy {topic}.",
+  "No phone notifications yet.": "Upozornění na telefon zatím nejsou nastavená.",
+  " An uptime monitor watches the Pi.": " Pi hlídá služba pro sledování dostupnosti.",
+  "Last one failed: {err}": "Poslední se nepodařilo odeslat: {err}",
+  "Messages on your phone through the free ntfy app: install it (Google Play, F-Droid or the App Store), tap + and subscribe to the topic below.":
+    "Zprávy na telefon přes bezplatnou aplikaci ntfy: nainstalujte ji (Google Play, F-Droid nebo App Store), klepněte na + a přihlaste se k odběru tématu níže.",
+  "ntfy address": "Adresa ntfy",
+  "Topic to subscribe to in the app: {topic}": "Téma k odběru v aplikaci: {topic}",
+  "Anyone who knows the topic name can read the messages, so keep it long and random. They only say how much a session charged and when the charger went offline.":
+    "Zprávy může číst každý, kdo zná název tématu, proto ať je dlouhý a náhodný. Říkají jen, kolik se nabilo a kdy byla nabíječka offline.",
+  "Make a private address": "Vytvořit soukromou adresu", "Send a test": "Poslat zkoušku",
+  "Send a message when": "Poslat zprávu, když",
+  "If the Pi itself goes down": "Když přestane fungovat samotné Pi",
+  "A Pi that's down can't send anything, so an outside service watches it: create a free check at healthchecks.io (period 1 minute, grace 5 minutes), paste its ping address here, and have healthchecks.io alert you, for example to the same ntfy topic.":
+    "Nefunkční Pi nic neodešle, proto ho hlídá služba zvenku: na healthchecks.io vytvořte bezplatnou kontrolu (perioda 1 minuta, tolerance 5 minut), sem vložte její adresu pro ping a v healthchecks.io si nastavte upozornění, třeba do stejného tématu ntfy.",
+  "Set in {file} (HEALTHCHECK_URL), which wins over this field.": "Nastaveno v {file} (HEALTHCHECK_URL), což má přednost před tímto polem.",
+  "Uptime monitor address": "Adresa sledování dostupnosti",
+  "Test sent. It should be on your phone in a few seconds.": "Zkouška odeslána. Na telefonu by měla být za pár sekund.",
+  "Couldn't send the test: {err}": "Zkoušku se nepodařilo odeslat: {err}",
+  "Notifications saved": "Upozornění uložena", "Couldn't save: {err}": "Nepodařilo se uložit: {err}",
+  "Create a free check at an uptime monitor such as healthchecks.io and enter its address in Notifications.":
+    "Vytvořte bezplatnou kontrolu u služby pro sledování dostupnosti, například healthchecks.io, a její adresu zadejte v Upozorněních.",
   // tariff
   "Tariff": "Tarif", "Tariff…": "Tarif…", "Low-rate hours": "Hodiny nízkého tarifu", "From": "Od", "To|time": "Do",
   "Remove {from}–{to}": "Odebrat {from}–{to}", "Add hours": "Přidat hodiny",
@@ -1298,7 +1337,8 @@ function renderSafety(c) {
     how(env("LIMIT_LEASE_MINUTES") + t(" (60 is a good value)."), "settings-etcocpp-serverenv"));
   const h = fs.health;
   if (!h.configured) add("warn", t("You won't get a phone alert if the Pi goes down"),
-    how(t("Create a free check at an uptime monitor such as healthchecks.io, then {env}.", {env: env("HEALTHCHECK_URL")}), "settings-etcocpp-serverenv"), "health");
+    `<div class="how">${t("Create a free check at an uptime monitor such as healthchecks.io and enter its address in Notifications.")}
+      <button class="quiet" data-act="notify">${t("Notifications…")}</button></div>`, "health");
   else if (!h.last_ping) add("pending", t("Uptime monitor not pinged yet"));
   else if (!h.ok) add("warn", t("Uptime monitor ping failing: {err}", {err: esc(h.error || t("the monitor answered with an error"))}));
   else if (h.reported !== "ok") add("warn", t("Uptime monitor alerted: {x}", {x: esc(h.reported)}));
@@ -1367,6 +1407,10 @@ function renderMore(c) {
     <div class="group"><h4>${t("Tariff")}</h4>
       <p class="hint" style="margin:0 0 8px">${tariffSummary()}</p>
       <div class="row"><button data-act="tariff">${t("Tariff…")}</button></div>
+    </div>
+    <div class="group"><h4>${t("Notifications")}</h4>
+      <p class="hint" style="margin:0 0 8px">${notifySummary()}</p>
+      <div class="row"><button data-act="notify">${t("Notifications…")}</button></div>
     </div>
     <div class="group"><h4>${t("Night estimate")}</h4>
       <p class="hint" style="margin:0">${t("In the evening the status says what the car gets by {time}{battery}. Change the morning hour and the battery size with {a} and {b} in {file}.", {
@@ -1726,6 +1770,7 @@ box.addEventListener("click", async e => {
     }
     case "config": return openConfig(cid);
     case "tariff": return openTariff();
+    case "notify": return openNotify();
     case "log": logFor = cid; logEvents = []; $("#log-body").innerHTML = ""; $("#log-dlg").showModal(); return loadLog();
   }
 });
@@ -1899,6 +1944,87 @@ $("#tar-form").addEventListener("submit", async e => {
   }
 });
 
+// ---- notifications dialog -----------------------------------------------------------
+const NTF_EVENTS = [
+  ["finished", "Charging finished, with the energy and the cost"],
+  ["offline", "The charger is offline for 5 minutes, and when it's back"],
+  ["fault", "The charger reports a fault"],
+  ["no_charge", "The car isn't charging 10 minutes after the low rate starts or a pause ends"],
+];
+const ntfTopic = url => { try { return new URL(url).pathname.split("/").filter(Boolean).pop() || ""; } catch { return ""; } };
+function notifySummary() {
+  const n = state.notify || {};
+  const phone = n.url ? t("Sent to ntfy topic {topic}.", {topic: `<code>${esc(ntfTopic(n.url))}</code>`}) : t("No phone notifications yet.");
+  const pi = state.failsafe.health.configured ? t(" An uptime monitor watches the Pi.") : "";
+  return phone + pi + (n.last_error ? ` <span class="form-error">${t("Last one failed: {err}", {err: esc(n.last_error)})}</span>` : "");
+}
+let ntfDraft = null;
+function openNotify() {
+  const n = state.notify || {};
+  ntfDraft = {url: n.url || "", events: [...(n.events || NTF_EVENTS.map(e => e[0]))], healthcheck_url: n.healthcheck_url || ""};
+  renderNotify();
+  $("#ntf-dlg").showModal();
+}
+function randomTopic() {
+  const a = new Uint8Array(12);
+  crypto.getRandomValues(a);
+  return "https://ntfy.sh/charger-" + [...a].map(b => "abcdefghijkmnpqrstuvwxyz23456789"[b % 32]).join("");
+}
+function renderNotify(error = "") {
+  const d = ntfDraft, n = state.notify || {}, topic = ntfTopic(d.url);
+  $("#ntf-form").innerHTML = `
+    <p class="hint" style="margin:0 0 14px">${t("Messages on your phone through the free ntfy app: install it (Google Play, F-Droid or the App Store), tap + and subscribe to the topic below.")}</p>
+    <fieldset class="tar"><legend>${t("ntfy address")}</legend>
+      <input type="text" inputmode="url" autocomplete="off" spellcheck="false" data-n="url" value="${esc(d.url)}" placeholder="https://ntfy.sh/…" aria-label="${t("ntfy address")}">
+      <p class="hint">${topic ? t("Topic to subscribe to in the app: {topic}", {topic: `<code>${esc(topic)}</code>`}) + "<br>" : ""}${
+        t("Anyone who knows the topic name can read the messages, so keep it long and random. They only say how much a session charged and when the charger went offline.")}</p>
+      <div class="row-actions"><button type="button" data-random>${t("Make a private address")}</button>
+        <button type="button" data-test ${d.url ? "" : "disabled"}>${t("Send a test")}</button></div>
+    </fieldset>
+    <fieldset class="tar"><legend>${t("Send a message when")}</legend>
+      ${NTF_EVENTS.map(([key, label]) => `<label class="switch"><input type="checkbox" data-ev="${key}" ${d.events.includes(key) ? "checked" : ""}> <span>${t(label)}</span></label>`).join("")}
+    </fieldset>
+    <fieldset class="tar"><legend>${t("If the Pi itself goes down")}</legend>
+      <p class="hint" style="margin-top:0">${t("A Pi that's down can't send anything, so an outside service watches it: create a free check at healthchecks.io (period 1 minute, grace 5 minutes), paste its ping address here, and have healthchecks.io alert you, for example to the same ntfy topic.")}</p>
+      ${n.env_healthcheck ? `<p class="hint">${t("Set in {file} (HEALTHCHECK_URL), which wins over this field.", {file: `<code>${ENV_FILE}</code>`})}</p>` : ""}
+      <input type="text" inputmode="url" autocomplete="off" spellcheck="false" data-n="healthcheck_url" value="${esc(d.healthcheck_url)}" placeholder="https://hc-ping.com/…" aria-label="${t("Uptime monitor address")}" ${n.env_healthcheck ? "disabled" : ""}>
+    </fieldset>
+    <p class="form-error" role="alert" ${error ? "" : "hidden"}>${esc(error)}</p>
+    <div class="row-actions" style="margin-top:16px"><button class="primary" type="submit">${t("Save")}</button><button type="button" data-cancel>${t("Cancel")}</button></div>`;
+}
+$("#ntf-form").addEventListener("input", e => {
+  const el = e.target, d = ntfDraft;
+  if (el.dataset.n) {
+    d[el.dataset.n] = el.value.trim();
+    if (el.dataset.n === "url") $("#ntf-form [data-test]").disabled = !d.url;
+  } else if (el.dataset.ev) d.events = NTF_EVENTS.map(x => x[0]).filter(k => k === el.dataset.ev ? el.checked : d.events.includes(k));
+});
+$("#ntf-form").addEventListener("click", async e => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.cancel != null) return $("#ntf-dlg").close();
+  if (b.dataset.random != null) { ntfDraft.url = randomTopic(); renderNotify(); return $("#ntf-form [data-test]").focus(); }
+  if (b.dataset.test != null) {
+    b.disabled = true;
+    try { await api("/api/notify/test", {url: ntfDraft.url}); toast(t("Test sent. It should be on your phone in a few seconds.")); }
+    catch (err) { toast(t("Couldn't send the test: {err}", {err: err.message}), {err: true}); }
+    finally { b.disabled = false; }
+  }
+});
+$("#ntf-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const btn = $("#ntf-form [type=submit]");
+  btn.disabled = true;
+  try {
+    await api("/api/notify", ntfDraft);
+    $("#ntf-dlg").close();
+    toast(t("Notifications saved"));
+    poll();
+  } catch (err) {
+    renderNotify(t("Couldn't save: {err}", {err: err.message}));
+  }
+});
+
 // ---- messages dialog ------------------------------------------------------------
 // One row per message: the time, who spoke, and what it was; the payload folds open.
 // It doesn't refresh while you're reading further up.
@@ -1980,6 +2106,7 @@ $("#lang").addEventListener("click", () => {
   if ($("#cfg-dlg").open && cfgKeys.length) renderConfig();
   if ($("#log-dlg").open) { logEvents = []; loadLog(); }
   if ($("#tar-dlg").open) renderTariff();
+  if ($("#ntf-dlg").open) renderNotify();
 });
 applyLang();
 $("#conn").textContent = t("Connecting…");
