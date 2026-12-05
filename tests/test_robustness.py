@@ -183,7 +183,9 @@ class MeterTests(SimTestCase):
                                                         "Energy.Active.Import.Register": 1900}))
         self.assertEqual(self.meter["power_w"], 2000)
         self.assertEqual(self.meter["energy_wh"], 2000)
-        self.assertEqual(self.meter["updated"], iso(now))
+        # The newest sample's time (the server may stamp it on arrival, a moment later).
+        updated = datetime.fromisoformat(self.meter["updated"])
+        self.assertLessEqual(abs((updated - now).total_seconds()), 2)
 
     async def test_replayed_old_samples_do_not_overwrite_live_values(self):
         now = datetime.now(timezone.utc)
