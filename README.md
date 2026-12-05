@@ -321,6 +321,20 @@ at each rate and the currency. It's saved on the Pi, so every phone sees the sam
   yourself is left alone, and a timed pause that ends at the high rate waits for the low
   rate. In the evening, the night estimate counts only the hours it will charge.
 
+## Charging goal, history, accounts
+
+- **Charging goal**: "to 80 % by 7:00" or "+10 kWh". The car doesn't tell an AC charger its
+  battery level, so you enter it; the energy is counted at 90 % efficiency. When the goal is
+  reached charging pauses, and unplugging the car (or Resume) ends the goal. With *Charge only
+  at the low rate* and a time, it also charges at the high rate if the low-rate hours before
+  then can't deliver enough. If the Pi stops, the goal stops being followed.
+- **History**: every session keeps its power once a minute (two years), with a chart, monthly
+  totals with low/high-rate energy and cost, and a CSV export.
+- **Accounts**: Settings → Accounts adds family members (full control, passwords stored as
+  PBKDF2 hashes). The account in `/etc/ocpp-server.env` always works. Every change made in the
+  page is logged with the account that made it (History → Who changed what).
+- **Backup**: Settings → Backup downloads the whole database.
+
 ## JSON API
 
 All endpoints use the same Basic auth as the UI. POST bodies must be `application/json`.
@@ -341,6 +355,16 @@ All endpoints use the same Basic auth as the UI. POST bodies must be `applicatio
 | `GET /api/chargers/{id}/log` | |
 | `POST /api/tariff` | `{"windows": [{"start": "22:00", "end": "06:00", "days": [0, 1, 2, 3, 4]}], "price_low": 2.4, "price_high": 5.9, "currency": "Kč", "auto": true}`: the tariff for every charger (`days`: weekdays, 0 = Monday, every day if left out; `auto`: charge only at the low rate). `GET /api/state` has it under `tariff`, with the current rate in `now` and the coming low-rate hours in `cheap` |
 | `POST /api/safety/dismiss` | `{"id": "health", "dismissed": true}`: set an overnight-safety suggestion aside on every device (`auth`, `health` or `rfid`) |
+| `POST /api/chargers/{id}/goal` | `{"add_wh": 18000, "by": "2026-12-06T06:00:00Z", "meta": {"from_pct": 35, "to_pct": 80}}`: a charging goal (see below); `by` and `meta` are optional |
+| `POST /api/chargers/{id}/goal/clear` | `{}` |
+| `GET /api/chargers/{id}/connections` | when the charger connected and dropped over 7 days, with the online share |
+| `POST /api/display` | `{"battery_kwh": 39.2, "morning_hour": 7, "car_name": "Kona"}`: wins over `BATTERY_KWH` / `MORNING_HOUR` |
+| `GET /api/sessions/{tx}` | one session with its power samples (one a minute) |
+| `GET /api/stats` | energy, cost and sessions per month and for the last 31 days |
+| `GET /api/sessions.csv` | every session, for a spreadsheet |
+| `GET /api/activity` | who changed what (the latest 200) |
+| `GET /api/backup` | a copy of the database (sqlite) |
+| `GET /api/accounts`, `POST /api/accounts`, `POST /api/accounts/delete` | `{"name": "eva", "password": "at least 8 chars"}`; `{"name": "eva"}` |
 
 Example: `curl -u admin:PASSWORD -H 'Content-Type: application/json' -d '{"amps":10}' http://pi:8080/api/chargers/garage/limit`
 

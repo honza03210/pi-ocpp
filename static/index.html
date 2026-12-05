@@ -55,7 +55,7 @@
   #stale svg { margin-top: 3px; }
   body.stale #stale { display: flex; }
   /* Last known, greyed: the colours step down to the muted ones, which still read at AA. */
-  body.stale #chargers, body.stale .sessions { filter: grayscale(1); pointer-events: none;
+  body.stale #chargers, body.stale #history, body.stale #settings { filter: grayscale(1); pointer-events: none;
     --text: var(--muted); --accent: var(--muted); --accent-ink: var(--muted); --ok: var(--muted); color: var(--text); }
   #chargers { display: grid; gap: 14px; }
 
@@ -264,6 +264,75 @@
   ol.log pre { font: 12px/1.55 ui-monospace, "SF Mono", Consolas, monospace; white-space: pre-wrap; word-break: break-word;
                margin: 0 0 10px; padding: 8px 10px; background: var(--sunk); border-radius: 8px; }
 
+  /* The hero: how much the car got, and how it's going */
+  .big { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin: 10px 0 0; }
+  .big strong { font-size: 40px; line-height: 1.05; font-weight: 700; letter-spacing: -.02em; }
+  .big span { color: var(--muted); font-size: 15px; }
+  .spark { display: block; width: 100%; height: 64px; margin: 10px 0 0; overflow: visible; }
+  .spark .area { fill: var(--accent-soft); }
+  .spark .line { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+  .spark-axis { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .chart-lg .spark { height: 140px; }
+  /* The charging goal */
+  .goal { margin: 12px 0 0; padding: 12px; border-radius: var(--r-sm); background: var(--sunk); }
+  .goal-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .goal-top b { font-weight: 650; }
+  .bar { height: 8px; border-radius: 999px; background: var(--line); margin: 8px 0 6px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--accent); border-radius: inherit; transition: width .4s; }
+  .goal.done .bar i { background: var(--ok); }
+  .goal p { margin: 0; font-size: 14px; color: var(--muted); }
+  .goal .row-actions { margin-top: 10px; }
+  .goal-cta { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 8px; }
+  /* Rows that open a dialog: history and settings */
+  .card > h2.card-h { font-size: 15px; margin: 0; padding: 14px 18px 4px; }
+  .rows { list-style: none; margin: 0; padding: 0 0 6px; }
+  .rows li + li { border-top: 1px solid var(--line); }
+  .rowbtn { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; border: 0; border-radius: 0;
+            background: transparent; padding: 12px 18px; min-height: 56px; font-weight: 500; }
+  .rowbtn:hover:not(:disabled) { background: var(--sunk); }
+  .rowbtn .rb-main { flex: 1; min-width: 0; display: grid; }
+  .rowbtn .rb-title { font-weight: 600; }
+  .rowbtn .rb-sub { color: var(--muted); font-size: 13px; font-weight: 400; overflow: hidden; text-overflow: ellipsis; }
+  .rowbtn .rb-end { color: var(--muted); font-size: 14px; white-space: nowrap; text-align: right; }
+  .rowbtn .rb-end b { color: var(--text); font-weight: 600; display: block; }
+  .rowbtn > svg { color: var(--muted); transform: rotate(-90deg); }
+  .month { display: flex; gap: 20px; flex-wrap: wrap; padding: 4px 18px 0; }
+  .month div { display: grid; }
+  .month dt { font-size: 12px; color: var(--muted); order: 2; }
+  .month dd { margin: 0; font-size: 20px; font-weight: 650; }
+  .bars { display: flex; align-items: flex-end; gap: 2px; height: 56px; padding: 10px 18px 0; }
+  .bars i { flex: 1; min-height: 2px; border-radius: 2px 2px 0 0; background: var(--accent); opacity: .85; }
+  .bars i.zero { background: var(--line); }
+  .bars-axis { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); padding: 2px 18px 8px; }
+  .links { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 18px 16px; }
+  a.button { display: inline-flex; align-items: center; min-height: 44px; padding: 9px 16px; border: 1px solid var(--line);
+             border-radius: var(--r-sm); color: var(--text); text-decoration: none; font-weight: 550; background: var(--surface); }
+  a.button:hover { border-color: var(--muted); }
+  /* Dialog contents */
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 12px 0 0; font-size: 14px; }
+  .kv dt { color: var(--muted); }
+  .kv dd { margin: 0; font-weight: 550; }
+  .form-grid { display: grid; gap: 14px; }
+  .form-grid label.f { display: grid; gap: 4px; font-weight: 550; font-size: 14px; }
+  select { font: inherit; min-height: 44px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
+           background: var(--bg); color: var(--text); }
+  input[type=password] { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
+                         background: var(--bg); color: var(--text); min-height: 44px; width: 100%; }
+  ul.plain { list-style: none; margin: 0; padding: 0; }
+  ul.plain > li { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+  ul.plain > li > div { flex: 1; min-width: 0; }
+  ul.plain .muted { font-size: 13px; }
+  .mbars { display: grid; gap: 6px; margin: 8px 0 0; }
+  .mbar { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 4px 10px; font-size: 14px; padding-bottom: 6px; }
+  .mbar .track { grid-row: 2; grid-column: 1 / -1; }
+  .mbar .track { height: 14px; display: flex; border-radius: 4px; overflow: hidden; background: var(--sunk); }
+  .mbar .lo { background: var(--accent); } .mbar .hi { background: var(--warn); }
+  .legend { display: flex; gap: 14px; font-size: 13px; color: var(--muted); margin-top: 8px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; gap: 2px; }
+  .seg button { border: 0; border-radius: 999px; min-height: 38px; padding: 4px 14px; }
+  .seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
+
   /* Toasts */
   #toasts { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); display: grid; gap: 8px; z-index: 10;
             width: min(460px, calc(100vw - 24px)); }
@@ -288,10 +357,8 @@
 <main>
   <div id="stale" role="alert"></div>
   <div id="chargers"><div class="card empty" data-i18n>Waiting for the Pi…</div></div>
-  <section class="card sessions" aria-labelledby="sessions-h" hidden>
-    <h2 id="sessions-h" data-i18n>Recent sessions</h2>
-    <div id="sessions"></div>
-  </section>
+  <section class="card" id="history" aria-labelledby="history-h" hidden></section>
+  <section class="card" id="settings" aria-labelledby="settings-h" hidden></section>
 </main>
 <div id="announce" class="sr-only" aria-live="polite"></div>
 
@@ -334,6 +401,23 @@
 <dialog id="tar-dlg" class="tariff" aria-labelledby="tar-h">
   <div class="dlg-head"><h2 id="tar-h" data-i18n>Tariff</h2><button data-close data-i18n>Close</button></div>
   <form class="dlg-body" id="tar-form" novalidate></form>
+</dialog>
+
+<dialog id="goal-dlg" class="tariff" aria-labelledby="goal-h">
+  <div class="dlg-head"><h2 id="goal-h" data-i18n>Charging goal</h2><button data-close data-i18n>Close</button></div>
+  <form class="dlg-body" id="goal-form" novalidate></form>
+</dialog>
+<dialog id="car-dlg" class="tariff" aria-labelledby="car-h">
+  <div class="dlg-head"><h2 id="car-h" data-i18n>Car</h2><button data-close data-i18n>Close</button></div>
+  <form class="dlg-body" id="car-form" novalidate></form>
+</dialog>
+<dialog id="acc-dlg" class="tariff" aria-labelledby="acc-h">
+  <div class="dlg-head"><h2 id="acc-h" data-i18n>Accounts</h2><button data-close data-i18n>Close</button></div>
+  <div class="dlg-body" id="acc-body"></div>
+</dialog>
+<dialog id="info-dlg" aria-labelledby="info-h">
+  <div class="dlg-head"><h2 id="info-h"></h2><button data-close data-i18n>Close</button></div>
+  <div class="dlg-body" id="info-body"></div>
 </dialog>
 
 <div id="toasts" aria-live="polite"></div>
@@ -402,6 +486,13 @@ const SERVER_CS = [
   [/^windows must be a list of at most (\d+).*$/, "oken nízkého tarifu může být nejvýš $1"],
   [/^(.*) is not a time like 22:00$/, "$1 není čas ve tvaru 22:00"],
   [/^Accept any RFID card while offline$/, "Přijmout bez Pi jakoukoli RFID kartu"],
+  [/^add_wh must be.*$/, "zadejte, kolik nabít (0,1–300 kWh)"],
+  [/^by must be a time in the next 72 hours$/, "čas musí být v příštích 72 hodinách"],
+  [/^a name is 1-32 letters.*$/, "jméno má 1–32 písmen, číslic nebo znaků . @ + - _"],
+  [/^a password needs at least (\d+) characters$/, "heslo musí mít aspoň $1 znaků"],
+  [/^that is the main account.*$/, "to je hlavní účet; jeho heslo změníte v /etc/ocpp-server.env"],
+  [/^no such account$/, "takový účet neexistuje"],
+  [/^battery_kwh must be.*$/, "velikost baterie musí být 1–300 kWh, nebo prázdná"],
 ];
 function serverText(text) {
   if (lang !== "cs" || !text) return text;
@@ -746,6 +837,62 @@ const CS = {
   "No messages apart from meter readings.": "Žádné zprávy kromě odečtů elektroměru.", "No messages yet.": "Zatím žádné zprávy.",
   "Couldn't load the messages: {err}": "Zprávy se nepodařilo načíst: {err}", "Couldn't copy the messages.": "Zprávy se nepodařilo zkopírovat.",
   "Copied {n}": "Zkopírováno: {n}",
+  // the redesign: status, goal, history, settings
+  "Charging goal": "Cíl nabíjení", "Goal reached": "Cíl splněn",
+  "Charging is paused. Unplugging the car or Resume ends the goal.": "Nabíjení je pozastavené. Odpojením auta nebo obnovením nabíjení cíl skončí.",
+  "added": "nabito", "battery ≈ {pct} %": "baterie ≈ {pct} %", "≈ +{pct} % of the battery": "≈ +{pct} % baterie",
+  "Charging goal…": "Cíl nabíjení…", "Paused: the goal is reached": "Pozastaveno: cíl je splněn",
+  "troubleshooting, restart, disable": "potíže, restart, vypnutí", "Connection history…": "Historie připojení…",
+  "Connection over the last 24 hours: {x}": "Připojení za posledních 24 hodin: {x}",
+  "Goal removed": "Cíl zrušen", "Couldn't remove the goal": "Cíl se nepodařilo zrušit",
+  "Power during the session, up to {kw}": "Výkon během nabíjení, nejvýš {kw}", "peak {kw}": "max. {kw}",
+  "Goal: {pct} %": "Cíl: {pct} %", "Goal: +{kwh}": "Cíl: +{kwh}",
+  "Reached at {time}. Charging is paused until you unplug the car or resume.": "Splněno v {time}. Nabíjení je pozastavené, dokud auto neodpojíte nebo nabíjení neobnovíte.",
+  "The low-rate hours before {time} aren't enough, so it also charges at the high rate.": "Hodiny nízkého tarifu do {time} nestačí, proto nabíjí i ve vysokém tarifu.",
+  "Wanted by {time}. ": "Hotovo do {time}. ", "About {dur} of charging left.": "Zbývá asi {dur} nabíjení.", " At the low rate.": " V nízkém tarifu.",
+  "≈ {pct} % now": "teď ≈ {pct} %", "Change goal…": "Změnit cíl…", "Remove goal": "Zrušit cíl",
+  "Adds about {kwh} from the wall: about {dur} at {kw}.": "Ze sítě asi {kwh}: asi {dur} při {kw}.",
+  "Charging pauses when the goal is reached. Unplugging the car ends the goal.": "Po splnění cíle se nabíjení pozastaví. Odpojením auta cíl skončí.",
+  "Goal type": "Druh cíle", "Battery level": "Stav baterie", "Battery now (%)": "Baterie teď (%)", "Charge to": "Nabít na",
+  "The car doesn't tell the charger its battery level, so read it in the car or its app.": "Auto nabíječce stav baterie neříká, odečtěte ho v autě nebo v jeho aplikaci.",
+  "Enter the battery size in Car settings first, or set the goal in kWh.": "Nejdřív zadejte velikost baterie v nastavení Auta, nebo zadejte cíl v kWh.",
+  "Energy to add (kWh)": "Kolik nabít (kWh)", "Ready by a time": "Hotovo do určitého času", "Ready by": "Hotovo do",
+  "It charges at the low rate, and at the high rate only if the low-rate hours before then aren't enough.": "Nabíjí v nízkém tarifu a ve vysokém jen tehdy, když hodiny nízkého tarifu do té doby nestačí.",
+  "It charges as usual; the time is shown with the goal.": "Nabíjí jako obvykle; čas se zobrazí u cíle.",
+  "Set goal": "Nastavit cíl", "The target must be above the level now.": "Cíl musí být nad současným stavem.",
+  "Enter how much to charge.": "Zadejte, kolik nabít.", "Goal set": "Cíl nastaven", "Couldn't set the goal: {err}": "Cíl se nepodařilo nastavit: {err}",
+  "History": "Historie", "in {month}": "v měsíci {month}", "cost": "cena", "sessions": "nabíjení",
+  "Energy per day over the last 31 days": "Energie po dnech za posledních 31 dní", "today": "dnes",
+  "All sessions…": "Všechna nabíjení…", "By month…": "Po měsících…", "Who changed what…": "Kdo co změnil…", "Export (CSV)": "Export (CSV)",
+  "{kwh} kWh battery": "baterie {kwh} kWh", "battery size not set": "velikost baterie nezadaná", "morning at {time}": "ráno v {time}",
+  "low rate only": "jen nízký tarif", "not set": "nenastaveno", "to ntfy topic {topic}": "do tématu ntfy {topic}", "off": "vypnuto",
+  "Settings": "Nastavení", "Car": "Auto", "Accounts": "Účty", "signed in as {name}": "přihlášen(a) jako {name}", "Backup": "Záloha",
+  "Download the database: sessions, settings and history": "Stáhnout databázi: nabíjení, nastavení a historii",
+  "Session": "Nabíjení", "Low / high rate": "Nízký / vysoký tarif", "Card": "Karta", "Average": "Průměr",
+  "No power readings for this session.": "U tohoto nabíjení nejsou odečty výkonu.", "Couldn't load it: {err}": "Nepodařilo se načíst: {err}",
+  "All sessions": "Všechna nabíjení", "The latest {n}. Export (CSV) has all of them.": "Posledních {n}. Export (CSV) obsahuje všechna.",
+  "By month": "Po měsících", "Started charging": "Spustil(a) nabíjení", "Stopped charging": "Ukončil(a) nabíjení", "Paused": "Pozastavil(a)",
+  "Set the limit to {a} A": "Nastavil(a) limit {a} A", "Removed the limit": "Zrušil(a) limit", "Enabled the charger": "Zapnul(a) nabíječku",
+  "Disabled the charger": "Vypnul(a) nabíječku", "Hard reset the charger": "Tvrdě resetoval(a) nabíječku", "Restarted the charger": "Restartoval(a) nabíječku",
+  "Refreshed the status": "Obnovil(a) stav", "Set a goal of {kwh}": "Nastavil(a) cíl {kwh}", "Removed the goal": "Zrušil(a) cíl",
+  "Changed the tariff": "Změnil(a) tarif", "Changed the notifications": "Změnil(a) upozornění", "Changed the car settings": "Změnil(a) nastavení auta",
+  "Saved the account {name}": "Uložil(a) účet {name}", "Removed the account {name}": "Odebral(a) účet {name}",
+  "Set a suggestion aside": "Odložil(a) doporučení", "Showed a suggestion again": "Znovu zobrazil(a) doporučení", "Downloaded a backup": "Stáhl(a) zálohu",
+  "Who changed what": "Kdo co změnil", "Nothing yet.": "Zatím nic.", "online {pct} % · {n} drops": "online {pct} % · výpadky: {n}",
+  "not known yet": "zatím neznámé", "Connection": "Připojení", "Last 24 hours": "Posledních 24 hodin", "Last 7 days": "Posledních 7 dní",
+  "A charger on Wi-Fi drops now and then; it matters only if it stays away. Many drops a day mean a weak signal.":
+    "Nabíječka na Wi-Fi se občas odpojí; vadí to, jen když zůstane pryč. Mnoho výpadků denně znamená slabý signál.",
+  "Connected": "Připojeno", "Disconnected": "Odpojeno",
+  "Used for the battery percentages, the goal, and the evening answer: how much the car has by the morning.":
+    "Slouží k výpočtu procent baterie, cíle a večerní odpovědi, kolik bude auto mít do rána.",
+  "Name": "Jméno", "Usable battery (kWh)": "Využitelná kapacita baterie (kWh)", "Morning (when the car should be ready)": "Ráno (kdy má být auto připravené)",
+  "Saved": "Uloženo", "Everyone with an account can do everything here. Each phone signs in once and remembers it.":
+    "Každý s účtem tu může dělat cokoli. Každý telefon se přihlásí jednou a pak si to pamatuje.",
+  "main account, set in {file}": "hlavní účet, nastavený v {file}", "you": "vy", "added {when}": "přidán {when}", "Remove…": "Odebrat…",
+  "Add an account, or a new password for one": "Přidat účet nebo nastavit nové heslo", "Password (at least 8 characters)": "Heslo (aspoň 8 znaků)",
+  "Save account": "Uložit účet", "Account {name} saved": "Účet {name} uložen", "Remove the account {name}?": "Odebrat účet {name}?",
+  "Remove": "Odebrat", "Phones signed in with it lose access at once.": "Telefony přihlášené tímto účtem okamžitě ztratí přístup.",
+  "Account {name} removed": "Účet {name} odebrán",
 };
 
 const README = "https://github.com/honza03210/pi-ocpp#";
@@ -950,6 +1097,8 @@ function connectorStatus(c, k) {
     // brief: the same without the power, so screen readers hear a change of state, not of kW
     case "Charging": return {tone: "run", head: m.power_w > 0 ? t("Charging at {kw}", {kw: fmtKW(m.power_w)}) : t("Charging"), brief: t("Charging")};
     case "SuspendedEVSE":
+      if (c.limit_a === 0 && c.pause_reason === "goal")
+        return {tone: "ok", head: t("Goal reached"), sub: t("Charging is paused. Unplugging the car or Resume ends the goal.")};
       if (c.limit_a === 0 && c.pause_reason === "tariff" && c.pause_until)
         return {tone: "", head: t("Waiting for the low rate"), sub: t("It starts charging at {time}.", {time: fmtClock(c.pause_until)})};
       if (c.limit_a === 0) return c.pause_until
@@ -959,7 +1108,9 @@ function connectorStatus(c, k) {
       return {tone: "warn", head: t("Held back by the charger"), sub: t("The car is plugged in, but the charger isn't giving it power right now.")};
     case "SuspendedEV": return {tone: "ok", head: t("Car isn't taking power"), sub: t("It's full, or waiting for its own charging schedule.")};
     case "Preparing": return {tone: "ok", head: t("Plugged in, about to start"), sub: s ? "" : t("Waiting for a start: a card, the app, or Start charging below.")};
-    case "Finishing": return {tone: "ok", head: t("Done, you can unplug")};
+    case "Finishing": return c.limit_a === 0 && c.pause_reason === "goal"
+      ? {tone: "ok", head: t("Goal reached"), sub: t("Charging is paused. Unplugging the car or Resume ends the goal.")}
+      : {tone: "ok", head: t("Done, you can unplug")};
     case "Available": return {tone: "", head: t("Ready"), sub: c.limit_a === 0 && c.pause_reason === "tariff" && c.pause_until
       ? t("No car plugged in. When you plug in, it charges from {time}, at the low rate.", {time: fmtClock(c.pause_until)})
       : c.safety?.autostart === "yes"
@@ -1080,13 +1231,19 @@ function renderConnector(c, k, many) {
   const st = connectorStatus(c, k), s = k.session, m = k.meter || {};
   const facts = [];
   if (s) {
-    facts.push([t("This session"), fmtKWh(s.energy_wh)], [k.status === "Charging" ? t("Running for") : t("Plugged in for"), fmtDur(s.start)]);
+    facts.push([k.status === "Charging" ? t("Running for") : t("Plugged in for"), fmtDur(s.start)]);
     const amps = k.status === "Charging" ? phases(m.current_a) : null;
     if (amps && amps.some(a => a > 0)) facts.push(amps.length > 1 && amps.every(a => a === amps[0])
       ? [t("Current"), t("{a} A on {n} phases", {a: num(amps[0]), n: amps.length})]
       : [amps.length > 1 ? t("Current per phase") : t("Current"), amps.map(num).join(" · ") + " A"]);
   }
   if (m.soc != null) facts.push([t("Battery"), Math.round(m.soc) + " %"]);
+  // The big number: what this session put in, and what that is for the battery.
+  const cap = state.display.battery_kwh, level = goalLevel(c);
+  const big = s ? `<div class="big"><strong>${fmtKWh(s.energy_wh)}</strong><span>${t("added")}${
+      level != null ? " · " + t("battery ≈ {pct} %", {pct: Math.round(level)})
+      : cap && s.energy_wh > 0 ? " · " + t("≈ +{pct} % of the battery", {pct: Math.round(s.energy_wh * EFF / 1000 / cap * 100)}) : ""}</span></div>
+    ${sparkline(s.samples)}` : "";
   const T = tariff();
   if (s && T) { const cost = sessionCost(s); if (cost != null) facts.push([t("Cost so far"), fmtMoney(cost, T.currency)]); }
   if (T?.now && !stale) facts.push([t("Rate"), t(T.now.cheap ? "low until {time}" : "high until {time}", {time: fmtClock(T.now.until)})]);
@@ -1098,11 +1255,13 @@ function renderConnector(c, k, many) {
   // Stop ends the session; Pause holds charging off and comes back by itself.
   const action = s
     ? `<button data-act="stop" data-cid="${id}" data-conn="${k.id}" ${c.online && !stoppingNow ? "" : "disabled"}>${t("Stop session")}</button>
-       ${c.limit_a !== 0 && !stoppingNow ? `<span class="aside">${t("To hold off charging for a while, use Pause.")}</span>` : ""}`
+`
     : stopped ? ""
-    : (c.online && !c.disabled && !["Faulted", "Unavailable"].includes(k.status)
+    : (c.online && !c.disabled && !["Faulted", "Unavailable", "Available"].includes(k.status)
       // Primary only when a car is plugged in; with none, the charger would refuse or wait.
       ? `<button class="${k.status === "Available" ? "" : "primary"}" data-act="start" data-cid="${id}" data-conn="${k.id}">${t("Start charging")}</button>` : "");
+  const goalBtn = !c.goal && c.online && !c.disabled && !stale && (s || GOAL_PLUGGED.includes(k.status))
+    ? `<button data-act="goal" data-cid="${id}">${t("Charging goal…")}</button>` : "";
   const enable = c.disabled && c.online ? `<button class="primary" data-act="enable" data-cid="${id}">${t("Enable charger")}</button>` : "";
   const pending = c.pending_disable
     ? `<div class="note bad"><span>${t("The charger will be disabled when this session ends, and then won't charge even if the Pi dies.")}</span>
@@ -1116,10 +1275,11 @@ function renderConnector(c, k, many) {
     ${many ? `<div class="conn-label">${t("Connector {id}", {id: k.id})}</div>` : ""}
     <div class="headline"><span class="dot ${st.tone}" aria-hidden="true"></span><h3>${head}</h3></div>
     ${st.sub ? `<p class="sub ${st.tone === "bad" ? "bad" : ""}">${st.sub}</p>` : ""}
-    ${nightRow(nightAnswer(c, k))}
+    ${big}
+    ${c.goal ? renderGoal(c) : nightRow(nightAnswer(c, k))}
     ${facts.length ? `<dl class="facts">${facts.map(([l, v]) => `<div><dt>${l}</dt><dd>${v}</dd></div>`).join("")}</dl>` : ""}
     ${err}${pending}${again}
-    ${action || enable ? `<div class="actions">${enable}${action}</div>` : ""}
+    ${action || enable || goalBtn ? `<div class="actions">${enable}${action}${goalBtn}</div>` : ""}
   </div>`;
 }
 
@@ -1201,7 +1361,8 @@ function renderLimit(c) {
   const after = afterPause(c), leaseErr = esc(serverText(c.lease_error || ""));
   if (c.limit_a == null) { now = t("No limit"); detail = t("The charger can use its own maximum."); }
   else if (paused) {
-    now = c.pause_reason === "tariff" ? (after ? t("Waiting for the low rate, then {a} A", {a: after}) : t("Waiting for the low rate, then no limit"))
+    now = c.pause_reason === "goal" ? t("Paused: the goal is reached")
+      : c.pause_reason === "tariff" ? (after ? t("Waiting for the low rate, then {a} A", {a: after}) : t("Waiting for the low rate, then no limit"))
       : !c.pause_until ? t("Paused (was {a} A)", {a: resumeAmps(c)})
       : after ? t("Paused, then back to {a} A", {a: after}) : t("Paused, then no limit");
     detail = rate ? t("Charging is stopped. If the Pi stops, it stays stopped until you unplug the car and plug it in again.")
@@ -1388,12 +1549,14 @@ function renderMore(c) {
       ? `<button class="primary" data-act="enable" data-cid="${id}" ${dis}>${t("Enable charger")}</button>`
       : `<button class="danger" data-act="disable" data-cid="${id}" ${dis}>${t("Disable charger…")}</button>`;
   return `<details class="section more" data-more="${id}" data-key="more" ${openMore.has(c.id) ? "open" : ""}>
-    <summary><span role="heading" aria-level="4">${t("More")}</span>${chev}</summary>
+    <summary><span role="heading" aria-level="4">${t("Charger")}</span><span class="muted" style="font-weight:400;font-size:13px">${t("troubleshooting, restart, disable")}</span>${chev}</summary>
     <div class="group"><h4>${t("Troubleshooting")}</h4><div class="row">
       <button data-act="refresh" data-cid="${id}" ${dis}>${t("Refresh status")}</button>
       <button data-act="config" data-cid="${id}" ${dis}>${t("Configuration…")}</button>
       <button data-act="log" data-cid="${id}">${t("Charger messages…")}</button>
-    </div></div>
+      <button data-act="connections" data-cid="${id}">${t("Connection history…")}</button>
+    </div>
+    <p class="hint">${t("Connection over the last 24 hours: {x}", {x: uptimeText(state.uptime?.[c.id])})}</p></div>
     <div class="group"><h4>${t("Restart|heading")}</h4><div class="row">
       <button data-act="reset-soft" data-cid="${id}" ${dis}>${t("Restart charger…")}</button>
       <button class="quiet" data-act="reset-hard" data-cid="${id}" ${dis}>${t("Hard reset…")}</button>
@@ -1403,19 +1566,6 @@ function renderMore(c) {
         ? t("The charger will be disabled when this session ends, and then won't charge until you enable it again.")
         : t("Stops all charging until you enable it again, even if the Pi dies. To hold charging off for a while, use Pause.")}</p>
       <div class="row">${availability}</div>
-    </div>
-    <div class="group"><h4>${t("Tariff")}</h4>
-      <p class="hint" style="margin:0 0 8px">${tariffSummary()}</p>
-      <div class="row"><button data-act="tariff">${t("Tariff…")}</button></div>
-    </div>
-    <div class="group"><h4>${t("Notifications")}</h4>
-      <p class="hint" style="margin:0 0 8px">${notifySummary()}</p>
-      <div class="row"><button data-act="notify">${t("Notifications…")}</button></div>
-    </div>
-    <div class="group"><h4>${t("Night estimate")}</h4>
-      <p class="hint" style="margin:0">${t("In the evening the status says what the car gets by {time}{battery}. Change the morning hour and the battery size with {a} and {b} in {file}.", {
-        time: fmtClock(morningTime()), file: `<code>${ENV_FILE}</code>`, a: "<code>MORNING_HOUR</code>", b: "<code>BATTERY_KWH</code>",
-        battery: state.display.battery_kwh ? t(", for a {kwh} kWh battery", {kwh: num(state.display.battery_kwh)}) : ""})}</p>
     </div>
     ${c.info.firmware ? `<p class="fw">${t("Firmware {fw}", {fw: esc(c.info.firmware)})}${c.info.serial ? t(" · Serial {s}", {s: esc(c.info.serial)}) : ""}</p>` : ""}
   </details>`;
@@ -1460,29 +1610,6 @@ function renderCharger(c) {
   </section>`;
 }
 
-function renderSessions(sessions) {
-  if (!sessions.length) return `<p class="muted" style="margin:0">${t("No sessions yet.")}</p>`;
-  const many = new Set(sessions.map(s => s.charger_id)).size > 1;
-  const live = {}, liveCost = {};
-  for (const c of state.chargers) for (const k of c.connectors)
-    if (k.session) { live[k.session.transaction_id] = k.session.energy_wh; liveCost[k.session.transaction_id] = sessionCost(k.session); }
-  const T = state.tariff, priced = sessions.some(s => s.cost != null) || (T && (T.price_low != null || T.price_high != null));
-  const costOf = s => !s.stop_ts ? (liveCost[s.id] != null ? fmtMoney(liveCost[s.id], T.currency) : "–")
-    : s.cost != null ? fmtMoney(s.cost, s.currency || "") : "–";
-  return `<table><thead><tr><th>${t("Started")}</th>${many ? `<th>${t("Charger|column")}</th>` : ""}<th class="num">${t("Duration")}</th><th class="num">${t("Energy")}</th>${
-    priced ? `<th class="num">${t("Cost")}</th>` : ""}<th>${t("Result")}</th></tr></thead><tbody>
-    ${sessions.map(s => {
-      const running = !s.stop_ts;
-      const energy = running ? (s.id in live ? fmtKWh(live[s.id]) : "–") : fmtKWh(s.energy_wh);
-      const result = running ? `<span class="live">${t("In progress")}</span>`
-        : STOP_REASONS[s.stop_reason] ? t(STOP_REASONS[s.stop_reason]) : esc(s.stop_reason) || t("Ended");
-      return `<tr><td class="nowrap">${fmtWhen(s.start_ts)}</td>${many ? `<td>${esc(s.charger_id)}</td>` : ""}
-        <td class="num nowrap">${fmtDur(s.start_ts, s.stop_ts)}</td><td class="num nowrap">${energy}</td>${
-        priced ? `<td class="num nowrap">${costOf(s)}</td>` : ""}<td class="muted">${result}</td></tr>`;
-    }).join("")}
-  </tbody></table>`;
-}
-
 function render() {
   if (!state) return;
   const box = $("#chargers");
@@ -1493,8 +1620,8 @@ function render() {
       ? state.chargers.map(renderCharger).join("")
       : renderEmpty());
   }
-  $(".sessions").hidden = false;
-  morph($("#sessions"), renderSessions(state.sessions));
+  renderHistory();
+  renderSettings();
   // Screen readers hear a change of state, not every refresh.
   const said = [];
   for (const c of state.chargers) {
@@ -1572,6 +1699,7 @@ async function poll() {
     if (stale) { stale = false; document.body.classList.remove("stale"); $("#chargers").inert = false; }
     settleStops();
     render();
+    loadStats();
     showAge();
     if (logFor && $("#log-dlg").open) loadLog();
   } catch (e) {
@@ -1769,6 +1897,10 @@ box.addEventListener("click", async e => {
         .then(ok => ok && api(base + "/safety-check", {}).then(poll)).catch(() => {});
     }
     case "config": return openConfig(cid);
+    case "goal": return openGoal(cid);
+    case "goal-clear":
+      return run(btn, {ok: t("Goal removed"), fail: t("Couldn't remove the goal")}, base + "/goal/clear", {});
+    case "connections": return openConnections(cid);
     case "tariff": return openTariff();
     case "notify": return openNotify();
     case "log": logFor = cid; logEvents = []; $("#log-body").innerHTML = ""; $("#log-dlg").showModal(); return loadLog();
@@ -1778,6 +1910,395 @@ box.addEventListener("keydown", e => {
   if (e.key === "Escape" && e.target.closest(".editor")) {
     const cid = e.target.closest("[data-key^='charger-']").dataset.key.slice(8);
     delete editing[cid]; delete draftLimit[cid]; delete pauseDraft[cid]; render();
+  }
+});
+
+// ---- the power over a session -------------------------------------------------------
+// A small line of power (kW) from the session's samples: how the charge went, at a glance.
+function sparkline(samples, {big = false} = {}) {
+  const pts = (samples || []).filter(p => p[1] != null).map(([ts, w]) => [Date.parse(ts), w]);
+  if (pts.length < 2) return "";
+  const t0 = pts[0][0], t1 = pts[pts.length - 1][0], span = Math.max(1, t1 - t0);
+  const peak = Math.max(...pts.map(p => p[1]), 1);
+  const W = 300, H = big ? 140 : 64;
+  const xy = pts.map(([t, w]) => [((t - t0) / span * W).toFixed(1), (H - 2 - w / peak * (H - 6)).toFixed(1)]);
+  const line = xy.map(([x, y]) => `${x},${y}`).join(" ");
+  const label = t("Power during the session, up to {kw}", {kw: fmtKW(peak)});
+  return `<div class="${big ? "chart-lg" : ""}"><svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(label)}">
+      <polygon class="area" points="0,${H} ${line} ${W},${H}"/><polyline class="line" points="${line}"/></svg>
+    <div class="spark-axis" aria-hidden="true"><span>${fmtClock(t0)}</span><span>${t("peak {kw}", {kw: fmtKW(peak)})}</span><span>${fmtClock(t1)}</span></div></div>`;
+}
+
+// ---- the charging goal --------------------------------------------------------------
+const EFF = 0.9;           // of the energy from the wall, about this much ends up in the battery
+const GOAL_PLUGGED = ["Preparing", "Charging", "SuspendedEV", "SuspendedEVSE", "Finishing"];
+const carPlugged = c => c.connectors.some(k => k.session || GOAL_PLUGGED.includes(k.status));
+const goalWatts = c => c.goal?.watts || (kwAt(c, c.limit_a > 0 ? c.limit_a : resumeAmps(c)) || 0) * 1000 || 230 * resumeAmps(c);
+const durText = h => { const m = Math.max(1, Math.round(h * 60)); return nbsp(m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`); };
+// The battery level now, from the level entered with the goal and what went in since.
+function goalLevel(c) {
+  const g = c.goal, cap = state.display.battery_kwh;
+  if (!g || g.meta?.from_pct == null || !cap) return null;
+  return Math.min(100, g.meta.from_pct + g.done_wh * EFF / 1000 / cap * 100);
+}
+function renderGoal(c) {
+  const g = c.goal, id = esc(c.id);
+  if (!g) return "";
+  const pct = Math.min(100, g.done_wh / g.add_wh * 100), left = Math.max(0, g.add_wh - g.done_wh);
+  const title = g.meta?.to_pct != null ? t("Goal: {pct} %", {pct: g.meta.to_pct}) : t("Goal: +{kwh}", {kwh: fmtKWh(g.add_wh)});
+  const level = goalLevel(c);
+  let line;
+  if (g.reached) line = t("Reached at {time}. Charging is paused until you unplug the car or resume.", {time: fmtClock(g.reached)});
+  else if (g.high_rate) line = t("The low-rate hours before {time} aren't enough, so it also charges at the high rate.", {time: fmtClock(g.by)});
+  else {
+    const hours = left / (g.watts || goalWatts(c));
+    line = (g.by ? t("Wanted by {time}. ", {time: fmtClock(g.by)}) : "") + t("About {dur} of charging left.", {dur: durText(hours)});
+    if (g.by && tariff()?.auto) line += t(" At the low rate.");
+  }
+  return `<div class="goal ${g.reached ? "done" : ""}" data-key="goal">
+    <div class="goal-top"><b>${title}</b><span>${fmtKWh(g.done_wh)} / ${fmtKWh(g.add_wh)}${level != null ? ` · ${t("≈ {pct} % now", {pct: Math.round(level)})}` : ""}</span></div>
+    <div class="bar" role="progressbar" aria-label="${esc(title)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><i style="width:${pct.toFixed(1)}%"></i></div>
+    <p>${line}</p>
+    <div class="row-actions"><button data-act="goal" data-cid="${id}" ${c.online ? "" : "disabled"}>${t("Change goal…")}</button>
+      <button class="quiet danger" data-act="goal-clear" data-cid="${id}" ${c.online ? "" : "disabled"}>${t("Remove goal")}</button></div>
+  </div>`;
+}
+
+let goalDraft = null;
+function openGoal(cid) {
+  const c = findCharger(cid), g = c.goal, cap = state.display.battery_kwh;
+  goalDraft = {cid, mode: g ? (g.meta?.to_pct != null ? "pct" : "kwh") : cap ? "pct" : "kwh",
+               from: g?.meta?.from_pct ?? 30, to: g?.meta?.to_pct ?? 80,
+               kwh: g && g.meta?.to_pct == null ? Math.round(g.add_wh / 100) / 10 : 10,
+               by: g ? (g.by ? hhmm(new Date(g.by)) : "") : hhmm(morningTime())};
+  renderGoalForm();
+  $("#goal-dlg").showModal();
+}
+function goalWh(d) {
+  const cap = state.display.battery_kwh;
+  if (d.mode === "pct") return cap && d.to > d.from ? cap * 1000 * (d.to - d.from) / 100 / EFF : 0;
+  return (+d.kwh || 0) * 1000;
+}
+function renderGoalForm(error = "") {
+  const d = goalDraft, c = findCharger(d.cid), cap = state.display.battery_kwh, wh = goalWh(d);
+  const seg = (val, label) => `<button type="button" data-mode="${val}" aria-pressed="${d.mode === val}">${label}</button>`;
+  const chips = (key, list, unit) => `<div class="presets">${list.map(v =>
+    `<button type="button" class="chip" data-set="${key}" data-v="${v}" aria-pressed="${+d[key] === v}">${num(v)} ${unit}</button>`).join("")}</div>`;
+  const watts = goalWatts(c), hours = wh / watts;
+  const echo = wh ? t("Adds about {kwh} from the wall: about {dur} at {kw}.", {kwh: fmtKWh(wh), dur: durText(hours), kw: fmtKW(watts)}) : "";
+  $("#goal-form").innerHTML = `<div class="form-grid">
+    <p class="hint" style="margin:0">${t("Charging pauses when the goal is reached. Unplugging the car ends the goal.")}</p>
+    <div class="seg" role="group" aria-label="${t("Goal type")}">${seg("pct", t("Battery level"))}${seg("kwh", t("Energy"))}</div>
+    ${d.mode === "pct" ? (cap ? `
+      <label class="f">${t("Battery now (%)")}<input type="number" min="0" max="99" step="1" inputmode="numeric" data-g="from" value="${d.from}"></label>
+      <div><div class="f" style="font-weight:550;font-size:14px">${t("Charge to")}</div>${chips("to", [60, 70, 80, 90, 100], "%")}</div>
+      <p class="hint" style="margin:0">${t("The car doesn't tell the charger its battery level, so read it in the car or its app.")}</p>`
+      : `<p class="form-error" style="margin:0">${t("Enter the battery size in Car settings first, or set the goal in kWh.")}</p>`) : `
+      <label class="f">${t("Energy to add (kWh)")}<input type="number" min="0.5" max="300" step="0.5" inputmode="decimal" data-g="kwh" value="${d.kwh}"></label>
+      ${chips("kwh", [5, 10, 20, 30], "kWh")}`}
+    <label class="switch"><input type="checkbox" role="switch" data-g="deadline" ${d.by ? "checked" : ""}> <span>${t("Ready by a time")}</span></label>
+    ${d.by ? `<label class="f">${t("Ready by")}<input type="time" data-g="by" value="${esc(d.by)}"></label>
+      <p class="hint" style="margin:0">${tariff()?.auto ? t("It charges at the low rate, and at the high rate only if the low-rate hours before then aren't enough.")
+        : t("It charges as usual; the time is shown with the goal.")}</p>` : ""}
+    <p class="draft" style="margin:0" id="goal-echo">${echo}</p>
+    <p class="form-error" role="alert" ${error ? "" : "hidden"}>${esc(error)}</p>
+    <div class="row-actions" style="margin-top:4px"><button class="primary" type="submit">${t("Set goal")}</button><button type="button" data-cancel>${t("Cancel")}</button></div>
+  </div>`;
+}
+$("#goal-form").addEventListener("input", e => {
+  const el = e.target, d = goalDraft;
+  if (el.dataset.g === "deadline") { d.by = el.checked ? hhmm(morningTime()) : ""; return renderGoalForm(); }
+  if (el.dataset.g === "by") d.by = el.value;
+  else if (el.dataset.g) d[el.dataset.g] = el.value === "" ? "" : Number(el.value);
+  const wh = goalWh(d), c = findCharger(d.cid), w = goalWatts(c);
+  $("#goal-echo").textContent = wh ? t("Adds about {kwh} from the wall: about {dur} at {kw}.", {kwh: fmtKWh(wh), dur: durText(wh / w), kw: fmtKW(w)}) : "";
+  $("#goal-form").querySelectorAll("[data-set]").forEach(b => b.setAttribute("aria-pressed", +d[b.dataset.set] === +b.dataset.v));
+});
+$("#goal-form").addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.cancel != null) return $("#goal-dlg").close();
+  if (b.dataset.mode) { goalDraft.mode = b.dataset.mode; return renderGoalForm(); }
+  if (b.dataset.set) { goalDraft[b.dataset.set] = +b.dataset.v; renderGoalForm(); return $(`#goal-form [data-set="${b.dataset.set}"][data-v="${b.dataset.v}"]`)?.focus(); }
+});
+$("#goal-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const d = goalDraft, wh = goalWh(d);
+  if (d.mode === "pct" && !(d.to > d.from)) return renderGoalForm(t("The target must be above the level now."));
+  if (wh < 100) return renderGoalForm(t("Enter how much to charge."));
+  const body = {add_wh: Math.round(wh), by: d.by ? nextOccurrence(d.by).toISOString() : null,
+                meta: d.mode === "pct" ? {from_pct: d.from, to_pct: d.to} : {}};
+  const btn = $("#goal-form [type=submit]");
+  btn.disabled = true;
+  try {
+    await api(`/api/chargers/${encodeURIComponent(d.cid)}/goal`, body);
+    $("#goal-dlg").close();
+    toast(t("Goal set"));
+    poll();
+  } catch (err) {
+    renderGoalForm(t("Couldn't set the goal: {err}", {err: err.message}));
+  }
+});
+
+// ---- history: this month, the last 31 days, recent sessions --------------------------------
+let stats = null, statsAt = 0;
+async function loadStats(force = false) {
+  if (!force && Date.now() - statsAt < 60000) return;
+  statsAt = Date.now();
+  try { stats = (await api("/api/stats")).result; renderHistory(); } catch {}
+}
+const resultText = s => !s.stop_ts ? t("In progress")
+  : STOP_REASONS[s.stop_reason] ? t(STOP_REASONS[s.stop_reason]) : esc(s.stop_reason) || t("Ended");
+function sessionRow(s, live) {
+  const running = !s.stop_ts, wh = running ? live[s.id] : s.energy_wh;
+  const cost = running ? null : s.cost;
+  return `<li><button class="rowbtn" data-act="session" data-tx="${s.id}">
+    <span class="rb-main"><span class="rb-title">${fmtWhen(s.start_ts)}</span>
+      <span class="rb-sub">${fmtDur(s.start_ts, s.stop_ts)} · ${running ? `<span class="live">${t("In progress")}</span>` : resultText(s)}</span></span>
+    <span class="rb-end"><b>${wh != null ? fmtKWh(wh) : "–"}</b>${cost != null ? fmtMoney(cost, s.currency || "") : ""}</span>${icon("down")}</button></li>`;
+}
+function renderHistory() {
+  const el = $("#history");
+  if (!state) return;
+  el.hidden = false;
+  const live = {};
+  for (const c of state.chargers) for (const k of c.connectors) if (k.session) live[k.session.transaction_id] = k.session.energy_wh;
+  const m = stats?.months?.at(-1), thisMonth = m && m.month === new Date().toISOString().slice(0, 7) ? m : null;
+  const days = stats?.days || [], peak = Math.max(1, ...days.map(d => d.wh || 0));
+  const monthName = new Date().toLocaleDateString(locale(), {month: "long"});
+  const head = `<h2 class="card-h" id="history-h">${t("History")}</h2>`;
+  const summary = stats ? `<dl class="month">
+      <div><dd>${fmtKWh(thisMonth?.wh || 0)}</dd><dt>${t("in {month}", {month: monthName})}</dt></div>
+      ${thisMonth?.priced ? `<div><dd>${fmtMoney(thisMonth.cost, thisMonth.currency || "")}</dd><dt>${t("cost")}</dt></div>` : ""}
+      <div><dd>${thisMonth?.sessions || 0}</dd><dt>${t("sessions")}</dt></div></dl>
+    <div class="bars" role="img" aria-label="${t("Energy per day over the last 31 days")}">${days.map(d =>
+      `<i class="${d.wh ? "" : "zero"}" style="height:${d.wh ? Math.max(4, d.wh / peak * 100).toFixed(0) : 3}%" title="${esc(d.day)}: ${fmtKWh(d.wh)}"></i>`).join("")}</div>
+    <div class="bars-axis" aria-hidden="true"><span>${days.length ? new Date(days[0].day).toLocaleDateString(locale(), {day: "numeric", month: "short"}) : ""}</span><span>${t("today")}</span></div>` : "";
+  const list = state.sessions.length ? `<ul class="rows">${state.sessions.slice(0, 5).map(s => sessionRow(s, live)).join("")}</ul>`
+    : `<p class="muted" style="margin:0;padding:8px 18px">${t("No sessions yet.")}</p>`;
+  morph(el, head + summary + list + `<div class="links">
+      ${state.sessions.length > 5 ? `<button data-act="all-sessions">${t("All sessions…")}</button>` : ""}
+      <button data-act="stats">${t("By month…")}</button>
+      <button data-act="activity">${t("Who changed what…")}</button>
+      <a class="button" href="/api/sessions.csv" download>${t("Export (CSV)")}</a></div>`);
+}
+
+// ---- settings --------------------------------------------------------------------
+function renderSettings() {
+  const el = $("#settings");
+  if (!state) return;
+  el.hidden = false;
+  const d = state.display, T = tariff(), n = state.notify || {};
+  const row = (act, title, sub) => `<li><button class="rowbtn" data-act="${act}"><span class="rb-main"><span class="rb-title">${title}</span>
+    <span class="rb-sub">${sub}</span></span>${icon("down")}</button></li>`;
+  const car = [d.car_name, d.battery_kwh ? t("{kwh} kWh battery", {kwh: num(d.battery_kwh)}) : t("battery size not set"),
+               t("morning at {time}", {time: fmtClock(morningTime())})].filter(Boolean).join(" · ");
+  const tar = T ? T.windows.map(w => `${w.start}–${w.end}` + (fmtDays(w.days) ? ` ${fmtDays(w.days)}` : "")).join(", ") + (T.auto ? " · " + t("low rate only") : "")
+    : t("not set");
+  const ntf = n.url ? t("to ntfy topic {topic}", {topic: esc(ntfTopic(n.url))}) : t("off");
+  morph(el, `<h2 class="card-h" id="settings-h">${t("Settings")}</h2><ul class="rows">
+    ${row("car", t("Car"), esc(car))}
+    ${row("tariff", t("Tariff"), tar)}
+    ${row("notify", t("Notifications"), ntf)}
+    ${row("accounts", t("Accounts"), t("signed in as {name}", {name: esc(state.me || "")}))}
+    <li><a class="rowbtn" href="/api/backup" download style="color:inherit;text-decoration:none"><span class="rb-main"><span class="rb-title">${t("Backup")}</span>
+      <span class="rb-sub">${t("Download the database: sessions, settings and history")}</span></span>${icon("down")}</a></li>
+  </ul>`);
+}
+
+// ---- dialogs that show something: a session, statistics, activity, connections ---------------
+function info(title, html) {
+  $("#info-h").textContent = title;
+  $("#info-body").innerHTML = html;
+  if (!$("#info-dlg").open) $("#info-dlg").showModal();
+}
+async function openSession(tx) {
+  info(t("Session"), t("Loading…"));
+  try {
+    const {session: s, samples} = (await api(`/api/sessions/${tx}`)).result;
+    const live = findCharger(s.charger_id)?.connectors.find(k => k.session?.transaction_id === s.id)?.session;
+    const wh = live ? live.energy_wh : s.energy_wh, cost = live ? sessionCost(live) : s.cost;
+    const T = state.tariff, rows = [
+      [t("Started"), fmtWhen(s.start_ts)], [t("Ended"), s.stop_ts ? fmtWhen(s.stop_ts) : t("In progress")],
+      [t("Duration"), fmtDur(s.start_ts, s.stop_ts)], [t("Energy"), fmtKWh(wh)],
+      (s.energy_low_wh || s.energy_high_wh) ? [t("Low / high rate"), `${fmtKWh(s.energy_low_wh)} / ${fmtKWh(s.energy_high_wh)}`] : null,
+      cost != null ? [t("Cost"), fmtMoney(cost, s.currency || T?.currency || "")] : null,
+      s.stop_ts ? [t("Result"), resultText(s)] : null,
+      s.id_tag && s.id_tag !== "webui" ? [t("Card"), esc(s.id_tag)] : null];
+    const avg = s.stop_ts && wh ? wh / ((new Date(s.stop_ts) - new Date(s.start_ts)) / 36e5) : null;
+    if (avg) rows.push([t("Average"), fmtKW(avg)]);
+    info(t("Session"), (samples.length >= 2 ? sparkline(samples, {big: true}) : `<p class="muted">${t("No power readings for this session.")}</p>`) +
+      `<dl class="kv">${rows.filter(Boolean).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`);
+  } catch (e) { info(t("Session"), esc(t("Couldn't load it: {err}", {err: e.message}))); }
+}
+function openAllSessions() {
+  const live = {};
+  for (const c of state.chargers) for (const k of c.connectors) if (k.session) live[k.session.transaction_id] = k.session.energy_wh;
+  info(t("All sessions"), `<ul class="rows">${state.sessions.map(s => sessionRow(s, live)).join("")}</ul>
+    <p class="hint">${t("The latest {n}. Export (CSV) has all of them.", {n: state.sessions.length})}</p>`);
+}
+async function openStats() {
+  info(t("By month"), t("Loading…"));
+  await loadStats(true);
+  const months = [...(stats?.months || [])].reverse();
+  if (!months.length) return info(t("By month"), `<p class="muted">${t("No sessions yet.")}</p>`);
+  const peak = Math.max(...months.map(m => m.wh), 1);
+  const name = m => new Date(m.month + "-01T12:00").toLocaleDateString(locale(), {month: "short", year: "numeric"});
+  info(t("By month"), `<div class="mbars">${months.map(m => {
+      const lo = m.wh_low / peak * 100, hi = m.wh_high / peak * 100, rest = Math.max(0, (m.wh - m.wh_low - m.wh_high) / peak * 100);
+      return `<div class="mbar"><span>${esc(name(m))}</span><span class="track" aria-hidden="true"><i class="lo" style="width:${(lo + rest).toFixed(1)}%"></i><i class="hi" style="width:${hi.toFixed(1)}%"></i></span>
+        <span><b>${fmtKWh(m.wh)}</b>${m.priced ? ` · ${fmtMoney(m.cost, m.currency || "")}` : ""} <span class="muted">· ${m.sessions}×</span></span></div>`;
+    }).join("")}</div>
+    <div class="legend"><span><i style="background:var(--accent)"></i>${t("Low rate")}</span><span><i style="background:var(--warn)"></i>${t("High rate")}</span></div>`);
+}
+// What a change in the activity log was, in words.
+function activityText(a) {
+  let d = {};
+  try { d = a.detail ? JSON.parse(a.detail) : {}; } catch {}
+  switch (a.action) {
+    case "start": return t("Started charging");
+    case "stop": return t("Stopped charging");
+    case "limit": return d.amps === 0 ? (d.until ? t("Paused until {time}", {time: fmtClock(d.until)}) : t("Paused")) : t("Set the limit to {a} A", {a: d.amps});
+    case "clear-limit": return t("Removed the limit");
+    case "availability": return d.operative ? t("Enabled the charger") : t("Disabled the charger");
+    case "reset": return d.hard ? t("Hard reset the charger") : t("Restarted the charger");
+    case "trigger": return t("Refreshed the status");
+    case "safety-check": return t("Checked the charger's settings");
+    case "config": return t("Changed {key} to {value}", {key: esc(d.key), value: esc(d.value)});
+    case "goal": return t("Set a goal of {kwh}", {kwh: fmtKWh(d.add_wh)});
+    case "goal/clear": return t("Removed the goal");
+    case "tariff": return t("Changed the tariff");
+    case "notify": return t("Changed the notifications");
+    case "display": return t("Changed the car settings");
+    case "accounts": return t("Saved the account {name}", {name: esc(d.name)});
+    case "accounts/delete": return t("Removed the account {name}", {name: esc(d.name)});
+    case "safety/dismiss": return d.dismissed ? t("Set a suggestion aside") : t("Showed a suggestion again");
+    case "backup": return t("Downloaded a backup");
+    default: return esc(a.action);
+  }
+}
+async function openActivity() {
+  info(t("Who changed what"), t("Loading…"));
+  try {
+    const list = (await api("/api/activity")).result;
+    info(t("Who changed what"), list.length ? `<ul class="plain">${list.map(a => `<li><div>${activityText(a)}<div class="muted">${esc(a.user || "?")}${a.charger_id ? " · " + esc(a.charger_id) : ""}</div></div>
+      <span class="muted">${fmtWhen(a.ts)}</span></li>`).join("")}</ul>` : `<p class="muted">${t("Nothing yet.")}</p>`);
+  } catch (e) { info(t("Who changed what"), esc(t("Couldn't load it: {err}", {err: e.message}))); }
+}
+const uptimeText = u => u ? t("online {pct} % · {n} drops", {pct: num(u.online_pct), n: u.drops}) : t("not known yet");
+async function openConnections(cid) {
+  info(t("Connection"), t("Loading…"));
+  try {
+    const r = (await api(`/api/chargers/${encodeURIComponent(cid)}/connections`)).result;
+    const ev = [...r.events].reverse().slice(0, 60);
+    info(t("Connection"), `<dl class="kv"><dt>${t("Last 24 hours")}</dt><dd>${uptimeText(r.day)}</dd><dt>${t("Last 7 days")}</dt><dd>${uptimeText(r.week)}</dd></dl>
+      <p class="hint">${t("A charger on Wi-Fi drops now and then; it matters only if it stays away. Many drops a day mean a weak signal.")}</p>
+      <ul class="plain">${ev.map(([ts, e]) => `<li><div>${e === "up" ? t("Connected") : t("Disconnected")}</div><span class="muted">${fmtWhen(ts)}</span></li>`).join("")}</ul>`);
+  } catch (e) { info(t("Connection"), esc(t("Couldn't load it: {err}", {err: e.message}))); }
+}
+$("#info-body").addEventListener("click", e => {
+  const b = e.target.closest("button[data-act=session]");
+  if (b) openSession(+b.dataset.tx);
+});
+
+// ---- car settings --------------------------------------------------------------------
+const CARS = [["Hyundai Kona 39 kWh", 39.2], ["Hyundai Kona 64 kWh", 64]];
+let carDraft = null;
+function openCar() {
+  const d = state.display;
+  carDraft = {car_name: d.car_name || "", battery_kwh: d.battery_kwh ?? "", morning_hour: d.morning_hour};
+  renderCar();
+  $("#car-dlg").showModal();
+}
+function renderCar(error = "") {
+  const d = carDraft;
+  $("#car-form").innerHTML = `<div class="form-grid">
+    <p class="hint" style="margin:0">${t("Used for the battery percentages, the goal, and the evening answer: how much the car has by the morning.")}</p>
+    <label class="f">${t("Name")}<input type="text" maxlength="40" data-c="car_name" value="${esc(d.car_name)}" placeholder="Kona"></label>
+    <label class="f">${t("Usable battery (kWh)")}<input type="number" min="1" max="300" step="0.1" inputmode="decimal" data-c="battery_kwh" value="${esc(d.battery_kwh)}"></label>
+    <div class="presets">${CARS.map(([name, kwh]) => `<button type="button" class="chip" data-car="${kwh}" data-name="${esc(name)}" aria-pressed="${+d.battery_kwh === kwh}">${esc(name)}</button>`).join("")}</div>
+    <label class="f">${t("Morning (when the car should be ready)")}<select data-c="morning_hour">${[...Array(24).keys()].map(h =>
+      `<option value="${h}" ${h === +d.morning_hour ? "selected" : ""}>${String(h).padStart(2, "0")}:00</option>`).join("")}</select></label>
+    <p class="form-error" role="alert" ${error ? "" : "hidden"}>${esc(error)}</p>
+    <div class="row-actions" style="margin-top:4px"><button class="primary" type="submit">${t("Save")}</button><button type="button" data-cancel>${t("Cancel")}</button></div></div>`;
+}
+$("#car-form").addEventListener("input", e => { const k = e.target.dataset.c; if (k) carDraft[k] = e.target.value; });
+$("#car-form").addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.cancel != null) return $("#car-dlg").close();
+  if (b.dataset.car) { carDraft.battery_kwh = +b.dataset.car; if (!carDraft.car_name) carDraft.car_name = b.dataset.name.replace(/ \d+ kWh$/, ""); renderCar(); }
+});
+$("#car-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const d = carDraft, cap = d.battery_kwh === "" ? null : Number(String(d.battery_kwh).replace(",", "."));
+  try {
+    await api("/api/display", {car_name: d.car_name.trim(), battery_kwh: cap, morning_hour: +d.morning_hour});
+    $("#car-dlg").close();
+    toast(t("Saved"));
+    poll();
+  } catch (err) { renderCar(t("Couldn't save: {err}", {err: err.message})); }
+});
+
+// ---- accounts ----------------------------------------------------------------------------
+async function openAccounts() {
+  $("#acc-body").textContent = t("Loading…");
+  $("#acc-dlg").showModal();
+  await renderAccounts();
+}
+async function renderAccounts(error = "") {
+  let r;
+  try { r = (await api("/api/accounts")).result; }
+  catch (e) { $("#acc-body").textContent = t("Couldn't load it: {err}", {err: e.message}); return; }
+  $("#acc-body").innerHTML = `
+    <p class="hint" style="margin-top:0">${t("Everyone with an account can do everything here. Each phone signs in once and remembers it.")}</p>
+    <ul class="plain">
+      <li><div><b>${esc(r.main)}</b><div class="muted">${t("main account, set in {file}", {file: ENV_FILE})}</div></div>${r.me === r.main ? `<span class="muted">${t("you")}</span>` : ""}</li>
+      ${r.accounts.map(a => `<li><div><b>${esc(a.name)}</b><div class="muted">${t("added {when}", {when: fmtWhen(a.created)})}</div></div>
+        ${r.me === a.name ? `<span class="muted">${t("you")}</span>` : ""}
+        <button class="quiet danger" data-del="${esc(a.name)}">${t("Remove…")}</button></li>`).join("")}
+    </ul>
+    <form id="acc-form" class="form-grid" style="margin-top:16px" novalidate>
+      <b>${t("Add an account, or a new password for one")}</b>
+      <label class="f">${t("Name")}<input type="text" name="name" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="32"></label>
+      <label class="f">${t("Password (at least 8 characters)")}<input type="password" name="password" autocomplete="new-password" minlength="8"></label>
+      <p class="form-error" role="alert" ${error ? "" : "hidden"}>${esc(error)}</p>
+      <div class="row-actions" style="margin-top:0"><button class="primary" type="submit">${t("Save account")}</button></div>
+    </form>`;
+}
+$("#acc-body").addEventListener("submit", async e => {
+  e.preventDefault();
+  const f = e.target, name = f.name.value.trim(), password = f.password.value;
+  try {
+    await api("/api/accounts", {name, password});
+    toast(t("Account {name} saved", {name}));
+    await renderAccounts();
+  } catch (err) { await renderAccounts(err.message); }
+});
+$("#acc-body").addEventListener("click", async e => {
+  const b = e.target.closest("button[data-del]");
+  if (!b) return;
+  const name = b.dataset.del;
+  if (!await ask({title: t("Remove the account {name}?", {name}), action: t("Remove"), danger: true,
+                  text: t("Phones signed in with it lose access at once.")})) return;
+  try { await api("/api/accounts/delete", {name}); toast(t("Account {name} removed", {name})); }
+  catch (err) { toast(err.message, {err: true}); }
+  await renderAccounts();
+});
+
+// History and settings: rows that open their dialogs.
+for (const sel of ["#history", "#settings"]) $(sel).addEventListener("click", e => {
+  const b = e.target.closest("button[data-act]");
+  if (!b) return;
+  switch (b.dataset.act) {
+    case "session": return openSession(+b.dataset.tx);
+    case "all-sessions": return openAllSessions();
+    case "stats": return openStats();
+    case "activity": return openActivity();
+    case "car": return openCar();
+    case "tariff": return openTariff();
+    case "notify": return openNotify();
+    case "accounts": return openAccounts();
   }
 });
 
@@ -2107,6 +2628,10 @@ $("#lang").addEventListener("click", () => {
   if ($("#log-dlg").open) { logEvents = []; loadLog(); }
   if ($("#tar-dlg").open) renderTariff();
   if ($("#ntf-dlg").open) renderNotify();
+  if ($("#goal-dlg").open) renderGoalForm();
+  if ($("#car-dlg").open) renderCar();
+  if ($("#acc-dlg").open) renderAccounts();
+  if ($("#info-dlg").open) $("#info-dlg").close();
 });
 applyLang();
 $("#conn").textContent = t("Connecting…");
