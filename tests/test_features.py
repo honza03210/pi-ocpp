@@ -229,6 +229,16 @@ class GoalTests(WebTestCase):
         await self.meter(start + 1000)
         self.assertEqual(self.charger.goal_progress(), 3000)
 
+    async def test_the_last_goal_is_remembered_for_every_phone(self):
+        self.assertIsNone((await self.state())["chargers"][0]["last_goal"])
+        await self.post(f"/api/chargers/{CID}/goal", {"add_wh": 15000, "meta": {"from_pct": 40, "to_pct": 80}})
+        await self.post(f"/api/chargers/{CID}/goal/clear", {})
+        last = (await self.state())["chargers"][0]["last_goal"]
+        self.assertEqual((last["add_wh"], last["meta"]["to_pct"]), (15000, 80))
+        self.charger.last_goal = None
+        await self.charger.load()                                   # as after a restart
+        self.assertEqual(self.charger.last_goal["meta"]["to_pct"], 80)
+
     async def test_resuming_after_the_goal_ends_it(self):
         await self.charging()
         start = self.charger.transactions[1]["meter_start"]

@@ -279,6 +279,7 @@ class Charger(_ChargePoint):
         self.samples: dict[int, list] = {}        # transaction id -> [(ts, power_w, energy_wh)] of running sessions
         self.goal: dict | None = None             # see set_goal
         self._goal_forced = False                 # charging at the high rate because the goal needs it
+        self.last_goal: dict | None = None        # the last goal set: most nights are the same
         self.notifier = None                      # notify.Notifier, set by the CentralSystem
         self.on_fault = None                      # CentralSystem.fault: reports a fault once
         self.offline_at: datetime | None = None   # when the connection ended
@@ -297,6 +298,7 @@ class Charger(_ChargePoint):
             reason = await self.store.get_setting(self._pause_reason_key)
             self._tariff_handled = await self.store.get_setting(self._tariff_handled_key)
             goal = await self.store.get_setting(self._goal_key)
+            last_goal = await self.store.get_setting(f"goal_last:{self.id}")
             rows = await self.store.open_sessions(self.id)
             samples = {row["id"]: await self.store.samples(row["id"]) for row in rows}
         except sqlite3.Error as e:
@@ -311,6 +313,10 @@ class Charger(_ChargePoint):
             self.goal = json.loads(goal) if goal else None
         except ValueError:
             self.goal = None
+        try:
+            self.last_goal = json.loads(last_goal) if last_goal else None
+        except ValueError:
+            self.last_goal = None
         self.samples = {tx: [tuple(x) for x in rows_] for tx, rows_ in samples.items()}
         for row in rows:
             low, high = row.get("energy_low_wh") or 0, row.get("energy_high_wh") or 0
@@ -958,6 +964,8 @@ class Charger(_ChargePoint):
                      "plugged": tx is not None, "set": utcnow(), "reached": None}
         self._goal_forced = False
         await self._save_goal()
+        self.last_goal = {"add_wh": float(add_wh), "by": by, "meta": meta or {}}
+        await self._persist(self.store.set_setting(f"goal_last:{self.id}", json.dumps(self.last_goal)))
         log.info("%s: goal: add %.1f kWh%s", self.id, add_wh / 1000, f" by {by}" if by else "")
         if self.limit_a == 0 and self.pause_reason == "goal":
             await self._end_goal_pause()
@@ -1538,6 +1546,7 @@ class Charger(_ChargePoint):
             "pause_reason": self.pause_reason if self.limit_a == 0 else None,
             "pending_disable": self.pending_availability == "Inoperative",
             "lease_error": self.lease_error,
+            "last_goal": self.last_goal,
             "goal": None if self.goal is None else {
                 "add_wh": self.goal["add_wh"], "done_wh": round(self.goal_progress()), "by": self.goal.get("by"),
                 "meta": self.goal.get("meta") or {}, "reached": self.goal.get("reached"),
