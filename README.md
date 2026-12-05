@@ -194,6 +194,8 @@ pointing at the Pi's local IP.
 | `HEARTBEAT_INTERVAL` | 60 | Seconds, sent to the charger on boot |
 | `LIMIT_LEASE_MINUTES` | 60 | Limits/pauses expire on the charger this long after the Pi stops renewing them (0 = never, not fail-safe). Renewed every quarter of this |
 | `HEALTHCHECK_URL` | empty | Uptime monitor ping URL (e.g. healthchecks.io) for phone alerts |
+| `MORNING_HOUR` | 7 | The UI's evening estimate: how much more the car gets by this hour |
+| `BATTERY_KWH` | empty | The car's usable battery. The estimate never shows more, and with the car's charge level it shows when it'll be full |
 | `HEALTHCHECK_INTERVAL` / `HEALTHCHECK_GRACE` | 60 / 300 | Ping every N s; report a failure when a charger (any in `ALLOWED_CHARGERS`, or any that connected since the server started) has been offline for N s |
 
 ## How the current limit works
@@ -214,15 +216,16 @@ All endpoints use the same Basic auth as the UI. POST bodies must be `applicatio
 | `GET /api/state` | |
 | `POST /api/chargers/{id}/start` | `{"connector_id": 1}` |
 | `POST /api/chargers/{id}/stop` | `{"connector_id": 1}` |
-| `POST /api/chargers/{id}/limit` | `{"amps": 10}` |
+| `POST /api/chargers/{id}/limit` | `{"amps": 10}`; a pause that ends by itself: `{"amps": 0, "until": "2026-12-05T23:00:00Z"}` (at most 24 h ahead; it then goes back to the last limit above 0) |
 | `POST /api/chargers/{id}/clear-limit` | `{}` |
-| `POST /api/chargers/{id}/availability` | `{"operative": true}` |
+| `POST /api/chargers/{id}/availability` | `{"operative": true}` (during a session the charger may answer `Scheduled`: it happens when the session ends, and `pending_disable` in the state is true until then; `{"operative": true}` cancels it) |
 | `POST /api/chargers/{id}/reset` | `{"hard": false}` |
 | `POST /api/chargers/{id}/trigger` | `{"message": "MeterValues"}` |
 | `GET /api/chargers/{id}/config` | |
 | `POST /api/chargers/{id}/config` | `{"key": "...", "value": "..."}` |
 | `POST /api/chargers/{id}/safety-check` | `{}` (re-runs the overnight safety check) |
 | `GET /api/chargers/{id}/log` | |
+| `POST /api/safety/dismiss` | `{"id": "health", "dismissed": true}`: set an overnight-safety suggestion aside on every device (`auth`, `health` or `rfid`) |
 
 Example: `curl -u admin:PASSWORD -H 'Content-Type: application/json' -d '{"amps":10}' http://pi:8080/api/chargers/garage/limit`
 

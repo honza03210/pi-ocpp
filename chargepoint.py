@@ -226,6 +226,9 @@ class Charger(_ChargePoint):
         self.limit_a: float | int | None = None   # loaded from the database by load()
         self.limit_expires: str | None = None     # when the charger drops the limit on its own
         self.lease_error: str | None = None       # why the last renewal failed (None = it worked)
+        self.resume_a: float | int | None = None  # the last limit above 0: what Resume goes back to
+        self.pause_until: str | None = None       # a pause ends by itself at this time (ISO, UTC)
+        self.pending_availability: str | None = None  # "Inoperative"/"Operative" the charger scheduled
         self._limit_lock = asyncio.Lock()         # one limit change at a time (see renew_limit)
         self._limit_sent: float | None = None     # monotonic time of the last accepted profile
         self._boot_pending = False                # a boot arrived; _after_boot decides about the limit
@@ -247,11 +250,15 @@ class Charger(_ChargePoint):
         database can't be read, start without them (no limit: fail-open)."""
         try:
             saved = await self.store.get_setting(self._limit_key)
+            resume = await self.store.get_setting(self._resume_key)
+            until = await self.store.get_setting(self._pause_until_key)
             rows = await self.store.open_sessions(self.id)
         except sqlite3.Error as e:
             log.error("%s: could not read the database, starting without a saved limit: %s", self.id, e)
             return
         self.limit_a = _clean_amps(saved) if saved is not None else None
+        self.resume_a = _clean_amps(resume) if resume is not None else None
+        self.pause_until = until if self.limit_a == 0 else None
         for row in rows:
             self.transactions[row["connector_id"]] = {
                 "transaction_id": row["id"], "id_tag": row["id_tag"],
@@ -260,6 +267,14 @@ class Charger(_ChargePoint):
     @property
     def _limit_key(self) -> str:
         return f"limit_a:{self.id}"
+
+    @property
+    def _resume_key(self) -> str:
+        return f"resume_a:{self.id}"
+
+    @property
+    def _pause_until_key(self) -> str:
+        return f"pause_until:{self.id}"
 
     # -- traffic log --------------------------------------------------------
     def _log(self, direction: str, text) -> None:
@@ -360,10 +375,15 @@ class Charger(_ChargePoint):
         A failed renewal is retried every LEASE_TICK_S, and nothing short of the
         connection going away ends this loop.
         """
-        if self.cfg.limit_lease_minutes <= 0:
-            return
         await asyncio.sleep(self.CONNECT_SETTLE_S)
         while self.online:
+            try:
+                await self.end_pause_if_due()
+            except Exception:
+                log.exception("%s: ending a timed pause failed; retrying", self.id)
+            if self.cfg.limit_lease_minutes <= 0:
+                await asyncio.sleep(self.LEASE_TICK_S)   # only timed pauses to look after
+                continue
             try:
                 await self.set_charger_clock_if_needed()
             except Exception:
@@ -377,6 +397,20 @@ class Charger(_ChargePoint):
                 log.exception("%s: limit renewal crashed; retrying", self.id)
             # Check at least twice per renewal interval, so a short lease is renewed in time.
             await asyncio.sleep(min(self.LEASE_TICK_S, self.lease_renew_seconds() / 2))
+
+    async def end_pause_if_due(self) -> bool:
+        """A pause with an end time: once it's reached, go back to the limit from
+        before the pause (or to no limit if there wasn't one)."""
+        until = parse_ts(self.pause_until)
+        if self.limit_a != 0 or until is None or datetime.now(timezone.utc) < until:
+            return False
+        log.info("%s: the pause until %s is over; resuming", self.id, self.pause_until)
+        self._log("--", f"pause until {self.pause_until} is over")
+        if self.resume_a:
+            await self.set_limit(self.resume_a)
+        else:
+            await self.clear_limit()
+        return True
 
     async def renew_limit(self) -> bool:
         """Send the current limit again (lease renewal, re-apply after boot).
@@ -529,6 +563,9 @@ class Charger(_ChargePoint):
             "info": kw.get("info") or kw.get("vendor_error_code"),
             "updated": utcnow(),
         }
+        if self.pending_availability is not None and \
+                self.disabled == (self.pending_availability == "Inoperative"):
+            self.pending_availability = None      # the scheduled change happened
         if status in NO_POWER and connector_id in self.meter:
             self.meter[connector_id]["power_w"] = 0
             self.meter[connector_id].pop("current_a", None)
@@ -742,10 +779,31 @@ class Charger(_ChargePoint):
             raise ValueError(f"limit must be 0 (pause) or {self.cfg.min_amps:g}-{self.cfg.max_amps:g} A")
         return amps
 
-    async def set_limit(self, amps) -> str:
+    async def set_limit(self, amps, until: str | None = None) -> str:
+        """Set the limit; 0 pauses. `until` (ISO time, pauses only) ends the pause
+        by itself at that time."""
         amps = self._check_amps(amps)
+        end = None
+        if until is not None:
+            end = parse_ts(until)
+            now = datetime.now(timezone.utc)
+            if amps != 0:
+                raise ValueError("an end time is only for a pause (0 A)")
+            if end is None or not now < end <= now + timedelta(hours=24):
+                raise ValueError("a pause can end at most 24 hours from now")
         async with self._limit_lock:
-            return await self._apply_limit(amps)
+            result = await self._apply_limit(amps)
+            self.pause_until = end.isoformat(timespec="seconds") if end else None
+            writes = [self.store.set_setting(self._pause_until_key, self.pause_until) if end
+                      else self.store.delete_setting(self._pause_until_key)]
+            if amps > 0 and amps != self.resume_a:
+                self.resume_a = amps
+                writes.append(self.store.set_setting(self._resume_key, str(amps)))
+            for write in writes:
+                problem = await self._persist(write)
+                if problem and "(" not in result:
+                    result = f"{result} ({problem})"
+            return result
 
     async def _apply_limit(self, amps) -> str:
         """Send the limit to the charger and record it. Caller holds _limit_lock."""
@@ -809,6 +867,8 @@ class Charger(_ChargePoint):
         return None
 
     async def _forget_limit(self) -> str | None:
+        self.pause_until = None
+        await self._persist(self.store.delete_setting(self._pause_until_key))
         self.limit_a = None
         self.limit_expires = None
         self.lease_error = None
@@ -823,9 +883,14 @@ class Charger(_ChargePoint):
         return f"{status} ({problem})" if problem else status
 
     async def set_availability(self, operative: bool) -> str:
-        res = await self._request(call.ChangeAvailability(
-            connector_id=0, type="Operative" if operative else "Inoperative"))
-        return self._expect(res, ok=("Accepted", "Scheduled"))
+        kind = "Operative" if operative else "Inoperative"
+        res = await self._request(call.ChangeAvailability(connector_id=0, type=kind))
+        status = self._expect(res, ok=("Accepted", "Scheduled"))
+        # "Scheduled" = it happens when the running session ends. Asking for the state
+        # the charger is already in replaces (cancels) a change scheduled earlier.
+        already = self.disabled == (not operative)
+        self.pending_availability = kind if status == "Scheduled" and not already else None
+        return status
 
     async def reset(self, hard: bool = False) -> str:
         res = await self._request(call.Reset(type="Hard" if hard else "Soft"))
@@ -915,6 +980,9 @@ class Charger(_ChargePoint):
             "limit_a": self.limit_a,
             "limit_expires": self.limit_expires,
             "limit_state": self.limit_state(),
+            "resume_a": self.resume_a,
+            "pause_until": self.pause_until if self.limit_a == 0 else None,
+            "pending_disable": self.pending_availability == "Inoperative",
             "lease_error": self.lease_error,
             "safety": self.safety,
             "connectors": connectors,

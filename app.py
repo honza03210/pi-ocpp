@@ -12,6 +12,7 @@ import asyncio
 import base64
 import binascii
 import hmac
+import json
 import logging
 import os
 import secrets
@@ -38,6 +39,10 @@ log = logging.getLogger("ocpp-server")
 STATIC = Path(__file__).parent / "static"
 MAX_CHARGERS = 10        # without ALLOWED_CHARGERS: most charger ids we keep track of
 TAKEOVER_PING_S = 5.0    # how long a connected charger gets to prove it's still there
+# Overnight-safety suggestions the owner may set aside ("Not now"), kept on the server
+# so every device shows the same. Problems that defeat the failsafe can't be dismissed.
+DISMISSIBLE = {"auth", "health", "rfid"}
+DISMISSED_KEY = "safety_dismissed"
 EX_CONFIG = 78           # exit code for a bad setting (systemd won't restart-loop on it)
 MIN_SAVED_PASSWORD = 12  # a saved UI password shorter than this is replaced
 # Sent with every web response. Other sites may not show the UI in a frame: the
@@ -78,6 +83,8 @@ class Config:
     healthcheck_url: str = ""           # e.g. https://hc-ping.com/<uuid>
     healthcheck_interval: int = 60
     healthcheck_grace: int = 300        # charger may be offline this long before we report failure
+    morning_hour: int = 7               # "by HH:00" in the UI's overnight estimate
+    battery_kwh: float = 0.0            # the car's usable battery, for the estimate (0 = unknown)
 
     @classmethod
     def from_env(cls, env=None) -> "Config":
@@ -145,6 +152,8 @@ class Config:
             healthcheck_url=text("HEALTHCHECK_URL", ""),
             healthcheck_interval=number("HEALTHCHECK_INTERVAL", 60, low=10, high=3600),
             healthcheck_grace=number("HEALTHCHECK_GRACE", 300, low=0, high=86400),
+            morning_hour=number("MORNING_HOUR", 7, low=0, high=23),
+            battery_kwh=number("BATTERY_KWH", 0.0, float, low=0, high=300),
         )
         if cfg.min_amps > cfg.max_amps:
             errors.append(f"MIN_AMPS ({cfg.min_amps:g}) is above MAX_AMPS ({cfg.max_amps:g})")
@@ -348,6 +357,7 @@ class CentralSystem:
             cp.info, cp.meter, cp.connectors = old.info, old.meter, old.connectors
             cp.num_connectors, cp.safety = old.num_connectors, old.safety
             cp.identified = old.identified
+            cp.pending_availability = old.pending_availability
             # The profile on the charger is the one the old connection sent.
             cp.limit_a, cp.limit_expires, cp.lease_error = old.limit_a, old.limit_expires, old.lease_error
             cp.events.extend(old.events)
@@ -425,6 +435,13 @@ def build_web_app(cs: CentralSystem) -> web.Application:
     async def index(request):
         return web.FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
 
+    async def dismissed() -> list[str]:
+        try:
+            raw = await cs.store.get_setting(DISMISSED_KEY)
+            return sorted(set(json.loads(raw)) & DISMISSIBLE) if raw else []
+        except (sqlite3.Error, ValueError, TypeError):
+            return []
+
     async def state(request):
         try:
             sessions = await cs.store.recent_sessions(20)
@@ -435,11 +452,31 @@ def build_web_app(cs: CentralSystem) -> web.Application:
             "chargers": [c.to_dict() for c in sorted(cs.chargers.values(), key=lambda c: c.id)],
             "sessions": sessions,
             "limits": {"min_amps": cfg.min_amps, "max_amps": cfg.max_amps},
+            "display": {"morning_hour": cfg.morning_hour, "battery_kwh": cfg.battery_kwh or None},
             "failsafe": {"lease_minutes": cfg.limit_lease_minutes, "health": cs.health,
                          "charger_auth": bool(cfg.charger_password),
+                         "dismissed": await dismissed(),
                          "clock_synced": clock_trusted() if cfg.require_clock_sync else None},
             "server_time": utcnow(),
         })
+
+    async def dismiss(request):
+        try:
+            body = await request.json()
+            item, value = body["id"], body["dismissed"]
+            if item not in DISMISSIBLE or not isinstance(value, bool):
+                raise ValueError
+        except (ValueError, KeyError, TypeError):
+            return web.json_response({"ok": False, "error": "bad request: id must be one of "
+                                      + ", ".join(sorted(DISMISSIBLE)) + " and dismissed true or false"},
+                                     status=400)
+        items = set(await dismissed())
+        items = items | {item} if value else items - {item}
+        try:
+            await cs.store.set_setting(DISMISSED_KEY, json.dumps(sorted(items)))
+        except sqlite3.Error as e:
+            return web.json_response({"ok": False, "error": f"could not save: {e}"}, status=500)
+        return web.json_response({"ok": True, "result": sorted(items)})
 
     async def charger_log(request):
         cp = cs.chargers.get(request.match_info["cid"])
@@ -500,10 +537,15 @@ def build_web_app(cs: CentralSystem) -> web.Application:
     r = app.router
     r.add_get("/", index)
     r.add_get("/api/state", state)
+    r.add_post("/api/safety/dismiss", dismiss)
     r.add_get("/api/chargers/{cid}/log", charger_log)
     r.add_post("/api/chargers/{cid}/start", command(lambda cp, b: cp.remote_start(connector(b))))
     r.add_post("/api/chargers/{cid}/stop", command(lambda cp, b: cp.remote_stop(connector(b))))
-    r.add_post("/api/chargers/{cid}/limit", command(lambda cp, b: cp.set_limit(number(b, "amps"))))
+    def optional_text(body, name) -> str | None:
+        return None if body.get(name) is None else text(body, name)
+
+    r.add_post("/api/chargers/{cid}/limit",
+               command(lambda cp, b: cp.set_limit(number(b, "amps"), optional_text(b, "until"))))
     r.add_post("/api/chargers/{cid}/clear-limit", command(lambda cp, b: cp.clear_limit()))
     r.add_post("/api/chargers/{cid}/availability",
                command(lambda cp, b: cp.set_availability(flag(b, "operative"))))

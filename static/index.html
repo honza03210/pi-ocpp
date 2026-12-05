@@ -31,6 +31,8 @@
   ::selection { background: var(--accent-soft); color: var(--text); }
   :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
   a { color: var(--accent-ink); text-underline-offset: 3px; }
+  [hidden] { display: none !important; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   svg.ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2;
            stroke-linecap: round; stroke-linejoin: round; vertical-align: -3px; }
 
@@ -39,10 +41,13 @@
   header.top h1 { font-size: 15px; font-weight: 600; margin: 0; color: var(--muted); letter-spacing: .01em; }
   #conn { font-size: 13px; color: var(--muted); }
   main { max-width: 720px; margin: 0 auto; padding: 0 12px 48px; display: grid; gap: 14px; }
-  #stale { display: none; align-items: flex-start; gap: 10px; padding: 12px 14px; border-radius: var(--r-sm);
-           background: var(--bad-soft); color: var(--bad); font-weight: 550; }
+  #stale { display: none; gap: 10px; padding: 12px 14px; border-radius: var(--r-sm);
+           background: var(--bad-soft); color: var(--bad); }
+  #stale b { display: block; font-weight: 650; }
+  #stale p { margin: 4px 0 0; color: var(--text); font-size: 14px; }
+  #stale svg { margin-top: 3px; }
   body.stale #stale { display: flex; }
-  body.stale #chargers { opacity: .45; filter: grayscale(.7); pointer-events: none; }
+  body.stale #chargers, body.stale .sessions { opacity: .5; filter: grayscale(.7); pointer-events: none; }
   #chargers { display: grid; gap: 14px; transition: opacity .2s, filter .2s; }
 
   .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
@@ -69,6 +74,7 @@
   .dot.bad { background: var(--bad); }
   .dot.run::after { content: ""; position: absolute; inset: -5px; border-radius: 50%; border: 2px solid var(--accent);
                     opacity: 0; animation: breathe 2.4s cubic-bezier(.16, 1, .3, 1) infinite; }
+  body.stale .dot.run::after { animation: none; }
   @keyframes breathe { 0% { transform: scale(.6); opacity: .7; } 100% { transform: scale(1.5); opacity: 0; } }
   @media (prefers-reduced-motion: reduce) { .dot.run::after { animation: none; } #chargers { transition: none; } }
   .sub { margin: 6px 0 0 24px; color: var(--muted); }
@@ -78,43 +84,53 @@
   .facts dt { font-size: 12px; color: var(--muted); order: 2; }
   .facts dd { margin: 0; font-size: 17px; font-weight: 600; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 0 24px; }
-  .note { margin: 10px 0 0 24px; padding: 8px 12px; border-radius: var(--r-sm); font-size: 14px; }
+  .note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 12px 0 0 24px;
+          padding: 8px 8px 8px 12px; border-radius: var(--r-sm); font-size: 14px; }
+  .note span { flex: 1 1 200px; }
   .note.warn { background: var(--warn-soft); color: var(--warn); }
   .note.bad { background: var(--bad-soft); color: var(--bad); }
 
   button { font: inherit; font-weight: 550; border-radius: var(--r-sm); border: 1px solid var(--line);
-           background: var(--surface); color: var(--text); padding: 9px 14px; cursor: pointer; min-height: 40px;
+           background: var(--surface); color: var(--text); padding: 9px 16px; cursor: pointer; min-height: 44px;
            transition: border-color .15s, background-color .15s; }
   button:hover:not(:disabled) { border-color: var(--muted); }
   button:disabled { cursor: default; color: var(--muted); background: var(--sunk); border-color: var(--sunk); }
   button.primary:not(:disabled) { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
   button.primary:hover:not(:disabled) { background: var(--accent-ink); border-color: var(--accent-ink); }
   button.danger:not(:disabled) { color: var(--bad); }
-  button.quiet { border-color: transparent; background: transparent; color: var(--muted); padding-inline: 8px; }
+  button.danger-solid:not(:disabled) { background: var(--bad); border-color: var(--bad); color: var(--surface); }
+  button.quiet { border-color: transparent; background: transparent; color: var(--muted); padding-inline: 10px; }
   button.quiet:hover:not(:disabled) { color: var(--text); border-color: var(--line); }
-  button.chip { min-height: 34px; padding: 5px 12px; border-radius: 999px; font-size: 14px; }
+  button.chip { border-radius: 999px; padding: 6px 16px; }
   button.chip[aria-pressed="true"] { border-color: var(--accent); color: var(--accent-ink); background: var(--accent-soft); }
+  button.small { min-height: 36px; padding: 4px 12px; font-size: 14px; }
 
-  /* Limit */
+  /* Sections inside a charger card */
   .section { border-top: 1px solid var(--line); padding: 16px 18px; }
   .section h4 { font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 0 6px; }
   .limit-now { font-size: 17px; font-weight: 650; }
   .limit-now.bad { color: var(--bad); }
   .limit-now.warn { color: var(--warn); }
   .lease { color: var(--muted); font-size: 14px; margin-top: 2px; }
-  .slider { display: flex; align-items: center; gap: 14px; margin-top: 14px; }
-  input[type=range] { flex: 1; min-width: 0; accent-color: var(--accent); height: 28px; }
+  .editor { margin-top: 14px; padding: 14px; border-radius: var(--r-sm); background: var(--sunk); }
+  .slider { display: flex; align-items: center; gap: 14px; }
+  input[type=range] { flex: 1; min-width: 0; accent-color: var(--accent); height: 44px; }
   .amps { font-weight: 650; font-size: 17px; min-width: 52px; text-align: right; }
-  .presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-  .limit-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; align-items: center; }
-  .limit-actions .spacer { flex: 1; }
+  .draft { font-size: 13px; color: var(--accent-ink); font-weight: 600; margin-top: 2px; min-height: 1.5em; }
+  .presets { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .row-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; align-items: center; }
+  .row-actions .spacer { flex: 1; }
+  .until { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .until label { font-weight: 600; }
+  .hint { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
 
-  /* Overnight safety */
-  details.safety > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 10px;
-                             font-weight: 600; }
-  details.safety > summary::-webkit-details-marker { display: none; }
-  details.safety > summary .chev { margin-left: auto; color: var(--muted); transition: transform .2s; }
-  details.safety[open] > summary .chev { transform: rotate(180deg); }
+  /* Disclosures: one style for all */
+  details > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 10px;
+                      min-height: 28px; font-weight: 600; }
+  details > summary::-webkit-details-marker { display: none; }
+  details > summary .chev { margin-left: auto; color: var(--muted); transition: transform .2s; }
+  details[open] > summary .chev { transform: rotate(180deg); }
+  @media (prefers-reduced-motion: reduce) { details > summary .chev { transition: none; } }
   details.safety.ok > summary { color: var(--ok); }
   details.safety.calm > summary { color: var(--text); }
   details.safety.calm > summary .lead { color: var(--ok); }
@@ -124,17 +140,16 @@
   details.safety li { display: flex; gap: 10px; }
   details.safety li > svg { margin-top: 2px; }
   li.ok > svg { color: var(--ok); } li.warn > svg { color: var(--warn); }
-  li.bad > svg { color: var(--bad); } li.pending > svg { color: var(--muted); }
+  li.bad > svg { color: var(--bad); } li.pending > svg, li.dismissed > svg { color: var(--muted); }
+  li.dismissed > div { color: var(--muted); }
   .how { color: var(--muted); margin-top: 2px; }
   .how code { font-size: 13px; background: var(--sunk); padding: 1px 5px; border-radius: 5px; }
-  details.safety .limit-actions { margin-top: 14px; }
-
-  /* More */
-  details.more > summary { cursor: pointer; color: var(--muted); font-weight: 550; }
-  .group { margin-top: 14px; }
+  li button.quiet { min-height: 32px; padding: 2px 8px; margin-left: -8px; font-size: 13px; }
+  details.more > summary { color: var(--muted); font-weight: 550; }
+  .group { margin-top: 16px; }
   .group h4 { margin-bottom: 8px; }
   .group .row { display: flex; flex-wrap: wrap; gap: 8px; }
-  .fw { color: var(--muted); font-size: 13px; margin: 14px 0 0; }
+  .fw { color: var(--muted); font-size: 13px; margin: 16px 0 0; }
 
   /* Sessions */
   .sessions { padding: 16px 18px; }
@@ -144,24 +159,33 @@
   tr:last-child td { border-bottom: 0; }
   th { color: var(--muted); font-weight: 500; font-size: 12px; }
   td.num, th.num { text-align: right; }
-  td.when { white-space: nowrap; }
+  td.nowrap { white-space: nowrap; }
   .live { display: inline-block; font-size: 12px; font-weight: 600; color: var(--accent-ink);
-          background: var(--accent-soft); padding: 1px 8px; border-radius: 999px; margin-right: 6px; }
+          background: var(--accent-soft); padding: 1px 8px; border-radius: 999px; }
   .empty { padding: 28px 20px; text-align: center; color: var(--muted); }
   .empty code { background: var(--sunk); color: var(--text); padding: 2px 6px; border-radius: 6px; }
   .muted { color: var(--muted); }
 
   /* Dialogs */
-  dialog { border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--text);
+  dialog { border: 0; border-radius: var(--radius); background: var(--surface); color: var(--text);
            width: min(760px, 94vw); max-height: 88vh; padding: 0; box-shadow: 0 12px 40px rgba(0,0,0,.25); }
   dialog::backdrop { background: rgba(10, 14, 13, .5); }
+  dialog.ask { width: min(440px, 92vw); }
+  dialog.ask form { padding: 20px; }
+  dialog.ask h2 { font-size: 18px; margin: 0 0 8px; }
+  dialog.ask p { margin: 0; color: var(--muted); white-space: pre-line; }
+  dialog.ask .row-actions { justify-content: flex-end; margin-top: 20px; }
   .dlg-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 16px;
               border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--surface); z-index: 1; }
   .dlg-head h2 { font-size: 16px; margin: 0; }
   .dlg-body { padding: 12px 16px 16px; }
   .dlg-body > p { margin-top: 0; color: var(--muted); font-size: 14px; }
-  input[type=text], input[type=search] { width: 100%; font: inherit; padding: 8px 10px; border-radius: 8px;
-           border: 1px solid var(--line); background: var(--bg); color: var(--text); min-height: 40px; }
+  input[type=text], input[type=search], input[type=number], input[type=time] {
+    font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--bg); color: var(--text); min-height: 44px; }
+  input[type=text], input[type=search], input[type=number] { width: 100%; }
+  input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--accent); margin: 0; }
+  .switch { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
   #cfg-filter { margin-bottom: 10px; }
   .cfg td:first-child { word-break: break-word; }
   .cfg .key { font-weight: 550; }
@@ -183,11 +207,11 @@
   /* Toasts */
   #toasts { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); display: grid; gap: 8px; z-index: 10;
             width: min(460px, calc(100vw - 24px)); }
-  .toast { display: flex; align-items: center; gap: 12px; background: var(--text); color: var(--bg); padding: 10px 10px 10px 16px;
+  .toast { display: flex; align-items: center; gap: 12px; background: var(--text); color: var(--bg); padding: 8px 8px 8px 16px;
            border-radius: var(--r-sm); font-size: 14px; box-shadow: 0 6px 20px rgba(0,0,0,.25); animation: rise .25s cubic-bezier(.16, 1, .3, 1); }
   .toast span { flex: 1; }
   .toast.err { background: var(--bad); color: var(--surface); }
-  .toast button { min-height: 32px; padding: 4px 12px; background: transparent; color: inherit; border-color: currentColor; }
+  .toast button { min-height: 36px; padding: 4px 12px; background: transparent; color: inherit; border-color: currentColor; }
   @keyframes rise { from { transform: translateY(8px); opacity: 0; } }
   @media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
   @media (max-width: 480px) {
@@ -204,26 +228,41 @@
 </header>
 <main>
   <div id="stale" role="alert"></div>
-  <div id="chargers"></div>
-  <section class="card sessions" aria-labelledby="sessions-h">
+  <div id="chargers"><div class="card empty">Waiting for the Pi…</div></div>
+  <section class="card sessions" aria-labelledby="sessions-h" hidden>
     <h2 id="sessions-h">Recent sessions</h2>
     <div id="sessions"></div>
   </section>
 </main>
+<div id="announce" class="sr-only" aria-live="polite"></div>
 
 <dialog id="cfg-dlg" aria-labelledby="cfg-h">
   <div class="dlg-head"><h2 id="cfg-h">Charger configuration</h2><button data-close>Close</button></div>
   <div class="dlg-body">
     <p>The settings stored in the charger. The ones that matter for charging without the Pi and for meter readings
-       are listed first, with what they do and the recommended value.</p>
+       come first, with what they do and the recommended value. Changes go straight to the charger.</p>
     <input id="cfg-filter" type="search" placeholder="Filter settings…" aria-label="Filter settings">
     <div id="cfg-body" class="cfg">Loading…</div>
   </div>
 </dialog>
 
 <dialog id="log-dlg" aria-labelledby="log-h">
-  <div class="dlg-head"><h2 id="log-h">OCPP traffic</h2><button data-close>Close</button></div>
-  <div class="dlg-body"><pre class="log" id="log-body"></pre></div>
+  <div class="dlg-head"><h2 id="log-h">Charger messages</h2><button data-close>Close</button></div>
+  <div class="dlg-body">
+    <p>Everything the charger and the Pi said to each other (OCPP), newest at the bottom. Useful when something doesn't work.</p>
+    <pre class="log" id="log-body"></pre>
+  </div>
+</dialog>
+
+<dialog id="ask" class="ask" aria-labelledby="ask-h" aria-describedby="ask-text">
+  <form method="dialog">
+    <h2 id="ask-h"></h2>
+    <p id="ask-text"></p>
+    <div class="row-actions">
+      <button value="cancel" id="ask-no">Cancel</button>
+      <button value="yes" id="ask-yes"></button>
+    </div>
+  </form>
 </dialog>
 
 <div id="toasts" aria-live="polite"></div>
@@ -231,16 +270,16 @@
 <script>
 const README = "https://github.com/honza03210/pi-ocpp#";
 const ENV_FILE = "/etc/ocpp-server.env";
-const MORNING_HOUR = 7;
 // Configuration keys worth explaining: what they do and the value we recommend.
 const KEY_HELP = {
   LocalAuthorizeOffline: ["Cards in the charger's memory can start charging while the Pi is down.", "true"],
   AllowOfflineTxForUnknownId: ["Any card can start charging while the Pi is down.", "true"],
   LocalPreAuthorize: ["Known cards start at once, without asking the Pi first.", "true"],
   AuthorizationCacheEnabled: ["The charger remembers cards it has seen, so they work while the Pi is down.", "true"],
-  MeterValueSampleInterval: ["Seconds between meter readings while charging.", null],
+  MeterValueSampleInterval: ["Seconds between meter readings while charging. 30–60 is a good value.", null],
   MeterValuesSampledData: ["What each meter reading includes.", null],
 };
+const AUTOSTART_HELP = ["Starts charging when the car is plugged in, without a card or the Pi. This is what keeps the car charging if the Pi dies.", "true"];
 const STOP_REASONS = {
   Local: "Stopped at the charger", Remote: "Stopped from here", EVDisconnected: "Unplugged",
   PowerLoss: "Power cut", Reboot: "Charger restarted", HardReset: "Charger reset", SoftReset: "Charger reset",
@@ -248,29 +287,41 @@ const STOP_REASONS = {
   NoStopReceived: "Ended (no report from the charger)", Superseded: "Ended (no report from the charger)",
   Other: "Ended",
 };
+const FAULTS = {
+  ConnectorLockFailure: "The cable lock isn't working.", EVCommunicationError: "The charger can't talk to the car.",
+  GroundFailure: "Earth fault: the charger cut the power for safety.", HighTemperature: "The charger is too hot.",
+  InternalError: "Internal error in the charger.", OverCurrentFailure: "The car drew too much current.",
+  OverVoltage: "The mains voltage is too high.", UnderVoltage: "The mains voltage is too low.",
+  PowerMeterFailure: "The charger's meter isn't working.", PowerSwitchFailure: "The charger's power switch isn't working.",
+  ReaderFailure: "The card reader isn't working.", ResetFailure: "The charger couldn't restart.",
+  WeakSignal: "The charger's network signal is weak.", OtherError: "The charger reports an error.",
+};
+const fault = (code, info) => (FAULTS[code] || `The charger reports an error (${esc(code)}).`) +
+  (info ? ` <span class="muted">(${esc(code)}: ${esc(info)})</span>` : "");
 
-let state = null, lastOk = null, lastHtml = "";
-let logFor = null;              // charger id shown in the log dialog
-const draftLimit = {};          // charger id -> {value, base}: a slider value picked but not applied
+let state = null, lastOk = null, stale = false;
+let logFor = null;              // charger id shown in the messages dialog
+const draftLimit = {};          // charger id -> {value, base}: a slider value picked but not set
+const editing = {};             // charger id -> "limit" | "pause": which editor is open
 const safetyOpen = {};          // charger id -> the user opened/closed the safety panel
 const openMore = new Set();
-const pendingDisable = {};      // charger id -> true: disable was scheduled for the end of the session
-const stopping = {};            // "cid:conn" -> timer of a stop that can still be undone
+const lastHead = {};            // charger id -> last announced status, for screen readers
 
 // ---- helpers --------------------------------------------------------------------
+const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmtKW = w => w == null ? "–" : (w / 1000).toFixed(w >= 10000 ? 1 : 2) + " kW";
 const fmtKWh = wh => wh == null ? "–" : (wh / 1000).toFixed(2) + " kWh";
-const fmtClock = iso => iso ? new Date(iso).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) : "–";
+// One time format everywhere: the locale's hours and minutes, no seconds.
+const fmtClock = t => t ? new Date(t).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"}) : "–";
 function fmtWhen(iso) {
   if (!iso) return "–";
   const d = new Date(iso), now = new Date();
   const day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const days = Math.round((day(now) - day(d)) / 864e5);
-  const t = fmtClock(iso);
-  if (days === 0) return t;
-  if (days === 1) return "Yesterday " + t;
-  return d.toLocaleDateString([], {day: "numeric", month: "short"}) + " " + t;
+  if (days === 0) return fmtClock(iso);
+  if (days === 1) return "Yesterday " + fmtClock(iso);
+  return d.toLocaleDateString([], {day: "numeric", month: "short"}) + " " + fmtClock(iso);
 }
 function fmtDur(a, b) {
   if (!a) return "–";
@@ -283,27 +334,21 @@ function phases(c) {
   const v = Object.entries(c).sort().map(([, a]) => Math.round(a * 10) / 10);
   return v.length ? v : null;
 }
-function untilMorning() {
-  const now = new Date(), t = new Date(now);
-  t.setHours(MORNING_HOUR, 0, 0, 0);
-  if (t <= now) t.setDate(t.getDate() + 1);
-  return (t - now) / 36e5;
-}
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const ICONS = {
   ok: '<path d="M4 12.5l5 5L20 6.5"/>',
   warn: '<path d="M12 3.5l9.5 16.5h-19z"/><path d="M12 10v4.5M12 17.6v.1"/>',
   bad: '<circle cx="12" cy="12" r="9"/><path d="M15 9l-6 6M9 9l6 6"/>',
   pending: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 2"/>',
+  dismissed: '<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>',
   down: '<path d="M6 9l6 6 6-6"/>',
 };
 const icon = (name, label = "") =>
   `<svg class="ic" viewBox="0 0 24 24" ${label ? `role="img" aria-label="${label}"` : 'aria-hidden="true"'}>${ICONS[name]}</svg>`;
-const lastLimitKey = id => "lastLimit:" + id;
-function lastLimit(c) {
-  const saved = +localStorage.getItem(lastLimitKey(c.id));
-  return saved > 0 ? saved : state.limits.max_amps;
-}
+const chev = `<span class="chev">${icon("down")}</span>`;
+const resumeAmps = c => c.resume_a || state.limits.max_amps;
+const leaseText = () => state.failsafe.lease_minutes > 0 ? `within ${state.failsafe.lease_minutes} min` : null;
+const findCharger = id => state?.chargers.find(c => c.id === id);
 
 async function api(path, body) {
   const opt = body === undefined ? {} :
@@ -317,7 +362,7 @@ async function api(path, body) {
 }
 
 // Toasts are read out by screen readers. Errors stay until dismissed.
-function toast(msg, {err = false, action = null, ms = 4000} = {}) {
+function toast(msg, {err = false, action = null, ms = 5000} = {}) {
   const el = document.createElement("div");
   el.className = "toast" + (err ? " err" : "");
   if (err) el.setAttribute("role", "alert");
@@ -328,7 +373,7 @@ function toast(msg, {err = false, action = null, ms = 4000} = {}) {
   if (action) {
     const b = document.createElement("button");
     b.textContent = action.label;
-    b.addEventListener("click", () => { action.run(); close(); });
+    b.addEventListener("click", () => { close(); action.run(); });
     el.append(b);
   }
   if (err) {
@@ -337,62 +382,119 @@ function toast(msg, {err = false, action = null, ms = 4000} = {}) {
     b.addEventListener("click", close);
     el.append(b);
   } else {
-    setTimeout(close, ms);
+    setTimeout(close, action ? 10000 : ms);
   }
-  document.getElementById("toasts").append(el);
-  return close;
+  $("#toasts").append(el);
+}
+
+// A confirmation in the page's own style, with the action named on its button.
+function ask({title, text, action, danger = false}) {
+  const d = $("#ask");
+  $("#ask-h").textContent = title;
+  $("#ask-text").textContent = text;
+  $("#ask-yes").textContent = action;
+  $("#ask-yes").className = danger ? "danger-solid" : "primary";
+  d.returnValue = "";
+  d.showModal();
+  $("#ask-no").focus();
+  return new Promise(resolve => d.addEventListener("close", () => resolve(d.returnValue === "yes"), {once: true}));
+}
+
+// Updates the page in place: unchanged nodes stay, so focus, text selection and a
+// screen reader's reading position survive the refresh every 3 seconds.
+function morph(el, html) {
+  const tpl = document.createElement("template");
+  tpl.innerHTML = html;
+  patchChildren(el, tpl.content);
+}
+function patchChildren(a, b) {
+  const an = [...a.childNodes], bn = [...b.childNodes];
+  bn.forEach((y, i) => {
+    const x = an[i];
+    if (!x) return a.append(y.cloneNode(true));
+    if (x.nodeType !== y.nodeType || x.nodeName !== y.nodeName ||
+        (x.nodeType === 1 && x.getAttribute("data-key") !== y.getAttribute("data-key")))
+      return a.replaceChild(y.cloneNode(true), x);
+    if (x.nodeType !== 1) { if (x.nodeValue !== y.nodeValue) x.nodeValue = y.nodeValue; return; }
+    for (const {name} of [...x.attributes]) if (!y.hasAttribute(name)) x.removeAttribute(name);
+    for (const {name, value} of [...y.attributes]) if (x.getAttribute(name) !== value) x.setAttribute(name, value);
+    if (x.matches("input") && document.activeElement !== x) {
+      if (x.type === "checkbox") x.checked = y.hasAttribute("checked");
+      else if (x.value !== (y.getAttribute("value") ?? "")) x.value = y.getAttribute("value") ?? "";
+    }
+    patchChildren(x, y);
+  });
+  for (let i = an.length - 1; i >= bn.length; i--) an[i].remove();
 }
 
 // ---- what the charger is doing, in words -------------------------------------------
 function connectorStatus(c, k) {
-  const s = k.session, m = k.meter || {};
+  const m = k.meter || {}, s = k.session;
   if (!c.online) return {tone: "", head: "Offline", sub: `Last heard from ${fmtWhen(c.last_seen)}. Nothing here is live.`};
   if (c.disabled) return {tone: "bad", head: "Disabled", sub: "It won't charge until you enable it, even if the Pi dies."};
   switch (k.status) {
     case "Charging": return {tone: "run", head: m.power_w > 0 ? `Charging at ${fmtKW(m.power_w)}` : "Charging"};
     case "SuspendedEVSE":
-      return c.limit_a === 0
-        ? {tone: "warn", head: "Paused by you", sub: "The car is plugged in and waits until you resume."}
-        : {tone: "warn", head: "Held back by the charger", sub: "The car is plugged in, but the charger isn't giving it power right now."};
+      if (c.limit_a === 0) return {tone: "warn", head: "Paused by you", sub: c.pause_until
+        ? `The car won't charge until ${fmtClock(c.pause_until)}, unless you resume sooner.`
+        : "The car won't charge tonight unless you resume."};
+      return {tone: "warn", head: "Held back by the charger", sub: "The car is plugged in, but the charger isn't giving it power right now."};
     case "SuspendedEV": return {tone: "ok", head: "Car isn't taking power", sub: "It's full, or waiting for its own charging schedule."};
     case "Preparing": return {tone: "ok", head: "Plugged in, about to start", sub: s ? "" : "Waiting for a start: a card, the app, or Start charging below."};
-    case "Finishing": return {tone: "ok", head: "Done, you can unplug", sub: ""};
+    case "Finishing": return {tone: "ok", head: "Done, you can unplug"};
     case "Available": return {tone: "", head: "Ready", sub: "No car plugged in."};
     case "Reserved": return {tone: "", head: "Reserved"};
     case "Unavailable": return {tone: "bad", head: "Unavailable", sub: "The charger won't charge on this connector."};
-    case "Faulted": return {tone: "bad", head: "Charger fault", sub: `${esc(k.error_code || "")} ${esc(k.info || "")}`.trim() || "Check the charger's display or app."};
+    case "Faulted": return {tone: "bad", head: "Charger fault", sub: fault(k.error_code, k.info)};
     default: return {tone: "", head: "Waiting for the charger's status"};
   }
 }
 
+// How much more the car gets by morning. Shown only in the evening and at night,
+// and never more than the battery can take.
+function overnight(k) {
+  const m = k.meter || {}, d = state.display;
+  if (k.status !== "Charging" || !(m.power_w > 0)) return null;
+  const now = new Date(), hour = now.getHours();
+  if (!(hour >= 18 || hour < d.morning_hour)) return null;
+  const by = new Date(now); by.setHours(d.morning_hour, 0, 0, 0);
+  if (by <= now) by.setDate(by.getDate() + 1);
+  const hours = (by - now) / 36e5, kw = m.power_w / 1000;
+  if (d.battery_kwh && m.soc != null) {
+    const toFull = d.battery_kwh * (100 - m.soc) / 100 / kw;
+    if (toFull <= hours) return ["Full by about", fmtClock(now.getTime() + toFull * 36e5)];
+    return [`Battery by ${fmtClock(by)}`, "≈ " + Math.round(m.soc + kw * hours / d.battery_kwh * 100) + " %"];
+  }
+  const kwh = Math.round(d.battery_kwh ? Math.min(kw * hours, d.battery_kwh) : kw * hours);
+  return [`More by ${fmtClock(by)}, if the car takes it`, "up to " + kwh + " kWh"];
+}
+
 function renderConnector(c, k, many) {
   const st = connectorStatus(c, k), s = k.session, m = k.meter || {};
-  const key = `${c.id}:${k.id}`;
   const facts = [];
   if (s) {
     facts.push(["This session", fmtKWh(s.energy_wh)], ["Running for", fmtDur(s.start)]);
     const amps = k.status === "Charging" ? phases(m.current_a) : null;
     if (amps && amps.some(a => a > 0)) facts.push([amps.length > 1 ? "Current per phase" : "Current", amps.join(" · ") + " A"]);
-    if (k.status === "Charging" && m.power_w > 0) {
-      const h = untilMorning();
-      if (h <= 16) facts.push([`More by ${String(MORNING_HOUR).padStart(2, "0")}:00 at this rate`, "≈ " + Math.round(m.power_w / 1000 * h) + " kWh"]);
-    }
+    const est = overnight(k);
+    if (est) facts.push(est);
   }
   if (m.soc != null) facts.push(["Battery", Math.round(m.soc) + " %"]);
   const err = k.error_code && k.error_code !== "NoError" && k.status !== "Faulted"
-    ? `<p class="note bad">The charger reports an error: ${esc(k.error_code)} ${esc(k.info || "")}</p>` : "";
-  const isStopping = key in stopping;
+    ? `<p class="note bad"><span>${fault(k.error_code, k.info)}</span></p>` : "";
+  const id = esc(c.id);
   const action = s
-    ? `<button data-act="stop" data-cid="${esc(c.id)}" data-conn="${k.id}" data-fk="stop:${esc(key)}" ${!c.online || isStopping ? "disabled" : ""}>${isStopping ? "Stopping…" : "Stop session"}</button>`
+    ? `<button data-act="stop" data-cid="${id}" data-conn="${k.id}" ${c.online ? "" : "disabled"}>Stop session</button>`
     : (c.online && !c.disabled && !["Faulted", "Unavailable"].includes(k.status)
-      ? `<button class="primary" data-act="start" data-cid="${esc(c.id)}" data-conn="${k.id}" data-fk="start:${esc(key)}">Start charging</button>` : "");
-  const enable = c.disabled && c.online
-    ? `<button class="primary" data-act="enable" data-cid="${esc(c.id)}" data-fk="enable:${esc(c.id)}">Enable charger</button>` : "";
-  const pending = pendingDisable[c.id] && !c.disabled
-    ? `<p class="note warn">The charger will be disabled when this session ends.</p>` : "";
-  return `<div class="status">
+      ? `<button class="primary" data-act="start" data-cid="${id}" data-conn="${k.id}">Start charging</button>` : "");
+  const enable = c.disabled && c.online ? `<button class="primary" data-act="enable" data-cid="${id}">Enable charger</button>` : "";
+  const pending = c.pending_disable
+    ? `<div class="note warn"><span>The charger will be disabled when this session ends.</span>
+         <button class="small" data-act="enable" data-cid="${id}" data-label="cancel">Cancel</button></div>` : "";
+  const head = (stale ? "Last known: " : "") + st.head;
+  return `<div class="status" data-key="conn-${k.id}">
     ${many ? `<div class="conn-label">Connector ${k.id}</div>` : ""}
-    <div class="headline"><span class="dot ${st.tone}" aria-hidden="true"></span><h3>${st.head}</h3></div>
+    <div class="headline"><span class="dot ${st.tone}" aria-hidden="true"></span><h3>${head}</h3></div>
     ${st.sub ? `<p class="sub ${st.tone === "bad" ? "bad" : ""}">${st.sub}</p>` : ""}
     ${facts.length ? `<dl class="facts">${facts.map(([l, v]) => `<div><dt>${l}</dt><dd>${v}</dd></div>`).join("")}</dl>` : ""}
     ${err}${pending}
@@ -401,20 +503,29 @@ function renderConnector(c, k, many) {
 }
 
 // ---- limit -----------------------------------------------------------------------
+function defaultUntil() {
+  const t = new Date(Date.now() + 2 * 36e5);
+  return `${String(t.getHours()).padStart(2, "0")}:00`;
+}
 function renderLimit(c) {
-  const L = state.limits, fs = state.failsafe, online = c.online;
-  if (c.limit_a > 0) localStorage.setItem(lastLimitKey(c.id), c.limit_a);
+  const L = state.limits, fs = state.failsafe, online = c.online, id = esc(c.id);
   if (draftLimit[c.id] && draftLimit[c.id].base !== c.limit_a) delete draftLimit[c.id];
-  const active = c.limit_a > 0 ? c.limit_a : null;
-  const draft = draftLimit[c.id]?.value ?? active ?? lastLimit(c);
-  const val = Math.min(Math.max(draft, L.min_amps), L.max_amps);
-  const paused = c.limit_a === 0;
-  const lease = fs.lease_minutes;
+  const paused = c.limit_a === 0, within = leaseText();
+  const val = Math.min(Math.max(draftLimit[c.id]?.value ?? (c.limit_a > 0 ? c.limit_a : resumeAmps(c)), L.min_amps), L.max_amps);
+  const mode = online ? editing[c.id] : undefined;
+  const dis = online ? "" : "disabled";
 
   let now, cls = "", detail = "";
   if (c.limit_a == null) { now = "No limit"; detail = "The charger can use its own maximum."; }
-  else if (paused) now = "Paused";
-  else now = `Limited to ${c.limit_a} A`;
+  else if (paused) {
+    now = c.pause_until ? `Paused until ${fmtClock(c.pause_until)}` : `Paused (was ${resumeAmps(c)} A)`;
+    detail = c.pause_until ? `Then back to ${c.resume_a ? c.resume_a + " A" : "no limit"}.` : "";
+    detail += within ? ` If the Pi stops, charging resumes on its own ${within}.` : " This pause doesn't end on its own, even if the Pi stops.";
+  } else {
+    now = `Limited to ${c.limit_a} A`;
+    detail = within ? `If the Pi stops, the limit ends on its own ${within} and the charger goes back to full power.`
+                    : "This limit doesn't end on its own, even if the Pi stops.";
+  }
   if (c.limit_state === "lapsed") {
     cls = "bad";
     detail = `The limit ran out at ${fmtClock(c.limit_expires)} and couldn't be renewed, so the charger is at full power. ${esc(c.lease_error || "")}`;
@@ -423,98 +534,121 @@ function renderLimit(c) {
     detail = fs.clock_synced === false
       ? "Not sent yet: waiting for the Pi's clock to be set. Until then the charger runs at full power."
       : "Not accepted by the charger yet. Until it is, the charger runs at full power.";
-  } else if (c.limit_a != null) {
-    if (lease > 0 && c.limit_expires) {
-      detail = paused
-        ? `If the Pi stops, charging resumes on its own by ${fmtClock(c.limit_expires)}.`
-        : `If the Pi stops, the limit ends by ${fmtClock(c.limit_expires)} and the charger goes back to full power.`;
-      if (c.lease_error) { cls = "warn"; detail = `Couldn't renew it (retrying): ${esc(c.lease_error)}. ` + detail; }
-    } else if (lease === 0) {
-      detail = paused ? "This pause doesn't end on its own, even if the Pi stops." : "This limit doesn't end on its own, even if the Pi stops.";
-    }
+  } else if (c.lease_error) {
+    cls = "warn";
+    detail = `Couldn't renew it (retrying): ${esc(c.lease_error)}. ` + detail;
   }
 
-  const mid = Math.max(L.min_amps, Math.floor((L.min_amps + L.max_amps) / 4) * 2);   // a round, even middle
-  const presets = [...new Set([L.min_amps, mid, L.max_amps])];
-  const disabled = online ? "" : "disabled";
-  const changed = !paused && val !== c.limit_a;
-  return `<div class="section">
+  let body;
+  if (mode === "limit") {
+    const presets = [...new Set([L.min_amps, Math.max(L.min_amps, Math.floor((L.min_amps + L.max_amps) / 4) * 2), L.max_amps])];
+    const changed = val !== c.limit_a;
+    body = `<div class="editor">
+      <div class="slider">
+        <input type="range" min="${L.min_amps}" max="${L.max_amps}" step="1" value="${val}" data-slider="${id}"
+               aria-label="New current limit" aria-valuetext="${val} amps">
+        <span class="amps" aria-hidden="true">${val} A</span>
+      </div>
+      <div class="draft">${changed ? `New: ${val} A, not set yet` : ""}</div>
+      <div class="presets" role="group" aria-label="Quick limits">
+        ${presets.map(a => `<button class="chip" data-act="preset" data-cid="${id}" data-amps="${a}" aria-pressed="${a === val}">${a} A</button>`).join("")}
+      </div>
+      <div class="row-actions">
+        <button class="primary" data-act="limit" data-cid="${id}" ${changed ? "" : "disabled"}>${paused ? `Resume at ${val} A` : `Set limit to ${val} A`}</button>
+        <button data-act="edit-close" data-cid="${id}">Cancel</button>
+        <span class="spacer"></span>
+        ${c.limit_a != null ? `<button class="quiet" data-act="clear-limit" data-cid="${id}">Remove limit…</button>` : ""}
+      </div>
+    </div>`;
+  } else if (mode === "pause") {
+    body = `<div class="editor">
+      <div class="until">
+        <label for="until-${id}">Pause until</label>
+        <input type="time" id="until-${id}" value="${defaultUntil()}" data-until="${id}">
+      </div>
+      <p class="hint">Then it goes back to ${c.limit_a > 0 ? c.limit_a + " A" : c.limit_a == null ? "no limit" : resumeAmps(c) + " A"}.${
+        within ? ` If the Pi stops before that, charging resumes on its own ${within}.` : ""}</p>
+      <div class="row-actions">
+        <button class="primary" data-act="pause-until" data-cid="${id}">Pause</button>
+        <button data-act="edit-close" data-cid="${id}">Cancel</button>
+      </div>
+    </div>`;
+  } else {
+    body = `<div class="row-actions">${paused
+      ? `<button class="primary" data-act="resume" data-cid="${id}" ${dis}>Resume at ${resumeAmps(c)} A</button>
+         <button data-act="edit" data-cid="${id}" ${dis}>Change limit</button>`
+      : `<button data-act="edit" data-cid="${id}" ${dis}>Change limit</button>
+         <button data-act="pause" data-cid="${id}" ${dis}>Pause charging</button>
+         <button class="quiet" data-act="pause-menu" data-cid="${id}" ${dis}>Pause until…</button>`}</div>`;
+  }
+  return `<div class="section" data-key="limit">
     <h4>Current limit</h4>
     <div class="limit-now ${cls}">${now}</div>
     ${detail ? `<div class="lease">${detail}</div>` : ""}
-    <div class="slider">
-      <input type="range" min="${L.min_amps}" max="${L.max_amps}" step="1" value="${val}" data-slider="${esc(c.id)}"
-             data-fk="slider:${esc(c.id)}" aria-label="New current limit" aria-valuetext="${val} amps" ${disabled}>
-      <span class="amps" data-amps="${esc(c.id)}" aria-hidden="true">${val} A</span>
-    </div>
-    <div class="presets" role="group" aria-label="Quick limits">
-      ${presets.map(a => `<button class="chip" data-act="preset" data-cid="${esc(c.id)}" data-amps="${a}" data-fk="preset:${esc(c.id)}:${a}"
-          aria-pressed="${a === val}" ${disabled}>${a} A</button>`).join("")}
-    </div>
-    <div class="limit-actions">
-      ${paused
-        ? `<button class="primary" data-act="limit" data-cid="${esc(c.id)}" data-fk="limit:${esc(c.id)}" ${disabled}>Resume at ${val} A</button>`
-        : `<button class="${changed ? "primary" : ""}" data-act="limit" data-cid="${esc(c.id)}" data-fk="limit:${esc(c.id)}"
-              ${online && changed ? "" : "disabled"}>${changed ? `Set limit to ${val} A` : `${val} A is set`}</button>
-           <button data-act="pause" data-cid="${esc(c.id)}" data-fk="pause:${esc(c.id)}" ${disabled}>Pause charging</button>`}
-      <span class="spacer"></span>
-      ${c.limit_a != null ? `<button class="quiet" data-act="clear-limit" data-cid="${esc(c.id)}" data-fk="clear:${esc(c.id)}" ${disabled}>Remove limit…</button>` : ""}
-    </div>
+    ${body}
   </div>`;
 }
 
 // ---- overnight safety ---------------------------------------------------------------
 function renderSafety(c) {
-  const s = c.safety, fs = state.failsafe, rows = [];
+  const s = c.safety, fs = state.failsafe, rows = [], id = esc(c.id);
+  const dismissed = new Set(fs.dismissed || []);
   const how = (html, anchor) => `<div class="how">${html}${anchor ? ` <a href="${README}${anchor}" target="_blank" rel="noopener">Guide</a>` : ""}</div>`;
   const env = name => `set <code>${name}</code> in <code>${ENV_FILE}</code> and restart the server`;
-  if (!c.online && !s) rows.push(["pending", "Not checked yet: the charger is offline."]);
-  else if (!s) rows.push(["pending", "Checking whether the charger charges without the Pi…"]);
-  else if (s.error) rows.push(["warn", `Couldn't read the charger's settings: ${esc(s.error)}`]);
-  else if (s.autostart === "yes") rows.push(["ok", `Starts charging when plugged in, even without the Pi <span class="muted">(${esc(s.autostart_key)})</span>`]);
-  else if (s.autostart === "no") rows.push(["bad", `Won't start charging on plug-in without the Pi <span class="muted">(${esc(s.autostart_key)})</span>`,
-    s.fixes?.length ? "" : how("Turn on free charging or autostart in the charger's app.", "4-overnight-failsafe-the-car-gets-charged-even-if-the-pi-dies")]);
-  else rows.push(["warn", "Couldn't tell whether it starts charging on plug-in without the Pi",
-    how("Look for a free-charging or autostart mode in the charger's app, then do the 10-minute test.", "test-it-once-with-your-real-charger-10-minutes")]);
-  if (s && s.offline_rfid != null)
-    rows.push({any: ["ok", "Any RFID card works while the Pi is down"],
-               cached: ["warn", "Only cards the charger has seen recently work while the Pi is down"],
-               none: ["warn", "RFID cards won't work while the Pi is down"]}[s.offline_rfid] ||
-              ["warn", "RFID cards may not work while the Pi is down"]);
+  const add = (level, text, fix = "", key = null) => rows.push({level, text, fix, key});
+  const charges = s && !s.error && s.autostart === "yes";
+  if (!c.online && !s) add("pending", "Not checked yet: the charger is offline.");
+  else if (!s) add("pending", "Checking whether the charger charges without the Pi…");
+  else if (s.error) add("warn", `Couldn't read the charger's settings: ${esc(s.error)}`);
+  else if (charges) add("ok", `Starts charging when plugged in, even without the Pi <span class="muted">(${esc(s.autostart_key)})</span>`);
+  else if (s.autostart === "no") add("bad", `Won't start charging on plug-in without the Pi <span class="muted">(${esc(s.autostart_key)})</span>`,
+    s.fixes?.length ? "" : how("Turn on free charging or autostart in the charger's app.", "4-overnight-failsafe-the-car-gets-charged-even-if-the-pi-dies"));
+  else add("warn", "Couldn't tell whether it starts charging on plug-in without the Pi",
+    how("Look for a free-charging or autostart mode in the charger's app, then do the 10-minute test.", "test-it-once-with-your-real-charger-10-minutes"));
+  if (s && s.offline_rfid != null) {
+    if (s.offline_rfid === "any") add("ok", "Any RFID card works while the Pi is down");
+    else if (charges) add("ok", "RFID cards aren't needed while the Pi is down: it starts on plug-in");
+    else add("warn", s.offline_rfid === "cached" ? "Only cards the charger has seen recently work while the Pi is down"
+                                                  : "RFID cards won't work while the Pi is down", "", "rfid");
+  }
   if (c.disabled)
-    rows.push(["bad", "The charger is disabled, and that doesn't end if the Pi dies: it won't charge until it's enabled",
-      how("Enable it above. To stop charging for a while, use Pause: a pause ends on its own if the Pi stops.")]);
+    add("bad", "The charger is disabled, and that doesn't end if the Pi dies: it won't charge until it's enabled",
+      how("Enable it above. To stop charging for a while, use Pause: a pause ends on its own if the Pi stops."));
+  else if (c.pending_disable)
+    add("bad", "The charger will be disabled when this session ends, and then won't charge even if the Pi dies",
+      how("Cancel it above if that's not what you want."));
   if (c.clock_skew != null && Math.abs(c.clock_skew) > 120) {
     const min = Math.round(Math.abs(c.clock_skew) / 60);
-    rows.push(["warn", c.clock_skew > 0
+    add("warn", c.clock_skew > 0
       ? `The charger's clock is ${min} min fast, so limits end up to ${min} min early`
       : `The charger's clock is ${min} min slow, so limits last up to ${min} min longer if the Pi dies`,
-      how("The server corrects it at most once an hour. If this stays, turn on network time (NTP) in the charger.")]);
+      how("The server corrects it at most once an hour. If this stays, turn on network time (NTP) in the charger."));
   }
   if (c.limit_state === "lapsed")
-    rows.push(["bad", `The ${c.limit_a} A limit ran out at ${fmtClock(c.limit_expires)}: the charger is at full power`,
-      how(`Renewing it fails: ${esc(c.lease_error || "unknown error")}`)]);
+    add("bad", `The ${c.limit_a} A limit ran out at ${fmtClock(c.limit_expires)}: the charger is at full power`,
+      how(`Renewing it fails: ${esc(c.lease_error || "unknown error")}`));
   if (fs.clock_synced === false)
-    rows.push(["bad", "The Pi's clock isn't set yet, so limits are on hold and the charger runs at full power",
-      how("Check the Pi's internet connection, or run a time (NTP) server on your network.", "4-overnight-failsafe-the-car-gets-charged-even-if-the-pi-dies")]);
+    add("bad", "The Pi's clock isn't set yet, so limits are on hold and the charger runs at full power",
+      how("Check the Pi's internet connection, or run a time (NTP) server on your network.", "4-overnight-failsafe-the-car-gets-charged-even-if-the-pi-dies"));
   if (!fs.charger_auth)
-    rows.push(["warn", "Another device on your network could pretend to be the charger",
-      how(`Give the charger a password: ${env("OCPP_CHARGER_PASSWORD")}, and enter the same one in the charger.`, "settings-etcocpp-serverenv")]);
+    add("warn", "Another device on your network could pretend to be the charger",
+      how(`Give the charger a password: ${env("OCPP_CHARGER_PASSWORD")}, and enter the same one in the charger.`, "settings-etcocpp-serverenv"), "auth");
   if (fs.lease_minutes > 0)
-    rows.push(["ok", `Limits and pauses end on their own within ${fs.lease_minutes} min if the Pi stops`]);
-  else rows.push(["bad", "Limits never end on their own: a pause stays on if the Pi dies",
-    how(env("LIMIT_LEASE_MINUTES") + " (60 is a good value).", "settings-etcocpp-serverenv")]);
+    add("ok", `Limits and pauses end on their own within ${fs.lease_minutes} min if the Pi stops${
+      c.limit_expires ? ` <span class="muted">(the current one by ${fmtClock(c.limit_expires)}, moving forward while the Pi renews it)</span>` : ""}`);
+  else add("bad", "Limits never end on their own: a pause stays on if the Pi dies",
+    how(env("LIMIT_LEASE_MINUTES") + " (60 is a good value).", "settings-etcocpp-serverenv"));
   const h = fs.health;
-  if (!h.configured) rows.push(["warn", "You won't get a phone alert if the Pi goes down",
-    how(`Create a free check at an uptime monitor such as healthchecks.io, then ${env("HEALTHCHECK_URL")}.`, "settings-etcocpp-serverenv")]);
-  else if (!h.last_ping) rows.push(["pending", "Uptime monitor not pinged yet"]);
-  else if (!h.ok) rows.push(["warn", `Uptime monitor ping failing: ${esc(h.error || "the monitor answered with an error")}`]);
-  else if (h.reported !== "ok") rows.push(["warn", `Uptime monitor alerted: ${esc(h.reported)}`]);
-  else rows.push(["ok", `Phone alert is armed <span class="muted">(last ping ${fmtClock(h.last_ping)})</span>`]);
+  if (!h.configured) add("warn", "You won't get a phone alert if the Pi goes down",
+    how(`Create a free check at an uptime monitor such as healthchecks.io, then ${env("HEALTHCHECK_URL")}.`, "settings-etcocpp-serverenv"), "health");
+  else if (!h.last_ping) add("pending", "Uptime monitor not pinged yet");
+  else if (!h.ok) add("warn", `Uptime monitor ping failing: ${esc(h.error || "the monitor answered with an error")}`);
+  else if (h.reported !== "ok") add("warn", `Uptime monitor alerted: ${esc(h.reported)}`);
+  else add("ok", `Phone alert is armed <span class="muted">(last ping ${fmtClock(h.last_ping)})</span>`);
 
-  const nBad = rows.filter(r => r[0] === "bad").length;
-  const nWarn = rows.filter(r => r[0] === "warn").length;
-  const charges = s && !s.error && s.autostart === "yes";
+  for (const r of rows) if (r.key && dismissed.has(r.key) && r.level === "warn") r.level = "dismissed";
+  const nBad = rows.filter(r => r.level === "bad").length;
+  const nWarn = rows.filter(r => r.level === "warn").length;
   let tone, lead, text;
   if (nBad) { tone = "bad"; lead = icon("bad"); text = `Overnight safety needs attention · ${plural(nBad, "problem", "problems")}`; }
   else if (!s && c.online) { tone = "calm"; lead = icon("pending"); text = "Checking whether it charges without the Pi…"; }
@@ -522,43 +656,52 @@ function renderSafety(c) {
   else if (charges) { tone = "calm"; lead = icon("ok"); text = `Charges even if the Pi dies · ${plural(nWarn, "suggestion", "suggestions")}`; }
   else { tone = "warn"; lead = icon("warn"); text = `Not confirmed that it charges without the Pi${nWarn > 1 ? ` · ${plural(nWarn - 1, "more suggestion", "more suggestions")}` : ""}`; }
   const open = safetyOpen[c.id] ?? tone === "bad";
+  const labels = {ok: "OK", warn: "Suggestion", bad: "Problem", pending: "Pending", dismissed: "Set aside"};
   const fixes = (s?.fixes || []).map(f =>
-    `<button class="primary" data-act="fix" data-cid="${esc(c.id)}" data-key="${esc(f.key)}" data-value="${esc(f.value)}" data-fk="fix:${esc(c.id)}:${esc(f.key)}" ${c.online ? "" : "disabled"}>${esc(f.label)}</button>`).join("");
-  return `<details class="section safety ${tone}" data-safety="${esc(c.id)}" ${open ? "open" : ""}>
-    <summary data-fk="safety:${esc(c.id)}"><span class="lead">${lead}</span><span>${text}</span><span class="chev">${icon("down")}</span></summary>
-    <ul>${rows.map(([k, t, fix]) => `<li class="${k}">${icon(k === "pending" ? "pending" : k, {ok: "OK", warn: "Suggestion", bad: "Problem", pending: "Pending"}[k])}<div>${t}${fix || ""}</div></li>`).join("")}</ul>
-    <div class="limit-actions">${fixes}<button data-act="safety-check" data-cid="${esc(c.id)}" data-fk="recheck:${esc(c.id)}" ${c.online ? "" : "disabled"}>Check again</button></div>
+    `<button class="primary" data-act="fix" data-cid="${id}" data-key="${esc(f.key)}" data-value="${esc(f.value)}" ${c.online ? "" : "disabled"}>${esc(f.label)}</button>`).join("");
+  return `<details class="section safety ${tone}" data-safety="${id}" data-key="safety" ${open ? "open" : ""}>
+    <summary><span class="lead">${lead}</span><span>${text}</span>${chev}</summary>
+    <ul>${rows.map(r => `<li class="${r.level}">${icon(r.level, labels[r.level])}<div>${r.text}${r.level === "dismissed" ? "" : r.fix}
+      ${r.key && r.level === "warn" ? `<div><button class="quiet" data-act="dismiss" data-item="${r.key}">Not now</button></div>` : ""}
+      ${r.level === "dismissed" ? `<div><button class="quiet" data-act="undismiss" data-item="${r.key}">Show again</button></div>` : ""}</div></li>`).join("")}</ul>
+    <div class="row-actions">${fixes}<button data-act="safety-check" data-cid="${id}" ${c.online ? "" : "disabled"}>Check again</button></div>
   </details>`;
 }
 
 function renderMore(c) {
-  const online = c.online ? "" : "disabled", id = esc(c.id);
-  return `<details class="section more" data-more="${id}" ${openMore.has(c.id) ? "open" : ""}>
-    <summary data-fk="more:${id}">More</summary>
-    <div class="group"><h4>Diagnostics</h4><div class="row">
-      <button data-act="refresh" data-cid="${id}" data-fk="refresh:${id}" ${online}>Refresh status</button>
-      <button data-act="config" data-cid="${id}" data-fk="config:${id}" ${online}>Configuration…</button>
-      <button data-act="log" data-cid="${id}" data-fk="log:${id}">OCPP traffic…</button>
+  const dis = c.online ? "" : "disabled", id = esc(c.id);
+  const availability = c.pending_disable
+    ? `<button data-act="enable" data-cid="${id}" data-label="cancel" ${dis}>Cancel the scheduled disable</button>`
+    : c.disabled
+      ? `<button class="primary" data-act="enable" data-cid="${id}" ${dis}>Enable charger</button>`
+      : `<button class="danger" data-act="disable" data-cid="${id}" ${dis}>Disable charger…</button>`;
+  return `<details class="section more" data-more="${id}" data-key="more" ${openMore.has(c.id) ? "open" : ""}>
+    <summary>More${chev}</summary>
+    <div class="group"><h4>Troubleshooting</h4><div class="row">
+      <button data-act="refresh" data-cid="${id}" ${dis}>Refresh status</button>
+      <button data-act="config" data-cid="${id}" ${dis}>Configuration…</button>
+      <button data-act="log" data-cid="${id}">Charger messages…</button>
     </div></div>
-    <div class="group"><h4>Restart or disable</h4><div class="row">
-      ${c.disabled
-        ? `<button data-act="enable" data-cid="${id}" data-fk="enable2:${id}" ${online}>Enable charger</button>`
-        : `<button class="danger" data-act="disable" data-cid="${id}" data-fk="disable:${id}" ${online}>Disable charger…</button>`}
-      <button class="danger" data-act="reset-soft" data-cid="${id}" data-fk="soft:${id}" ${online}>Restart charger…</button>
-      <button class="danger" data-act="reset-hard" data-cid="${id}" data-fk="hard:${id}" ${online}>Hard reset…</button>
+    <div class="group"><h4>Restart</h4><div class="row">
+      <button data-act="reset-soft" data-cid="${id}" ${dis}>Restart charger…</button>
+      <button class="quiet" data-act="reset-hard" data-cid="${id}" ${dis}>Hard reset…</button>
     </div></div>
+    <div class="group"><h4>Disable</h4>
+      <p class="hint" style="margin:0 0 8px">Stops all charging until you enable it again, even if the Pi dies. To hold charging off for a while, use Pause.</p>
+      <div class="row">${availability}</div>
+    </div>
     ${c.info.firmware ? `<p class="fw">Firmware ${esc(c.info.firmware)}${c.info.serial ? " · Serial " + esc(c.info.serial) : ""}</p>` : ""}
   </details>`;
 }
 
 function renderCharger(c) {
   const name = c.info.vendor ? `${esc(c.info.vendor)} ${esc(c.info.model)}` : "";
-  if (pendingDisable[c.id] && (c.disabled || !c.connectors.some(k => k.session))) delete pendingDisable[c.id];
   const many = c.connectors.length > 1;
-  return `<section class="card" data-charger="${esc(c.id)}" aria-label="Charger ${esc(c.id)}">
+  const tag = stale ? ["", "Unknown"] : c.online ? ["on", "Online"] : ["", "Offline"];
+  return `<section class="card" data-key="charger-${esc(c.id)}" aria-label="Charger ${esc(c.id)}">
     <div class="ch-head">
       <div class="ch-name"><h2>${esc(c.id)}</h2>${name ? `<span>${name}</span>` : ""}</div>
-      <span class="tag ${c.online ? "on" : ""}">${c.online ? "Online" : "Offline"}</span>
+      <span class="tag ${tag[0]}">${tag[1]}</span>
     </div>
     ${c.connectors.map(k => renderConnector(c, k, many)).join("")}
     ${renderLimit(c)}
@@ -573,38 +716,40 @@ function renderSessions(sessions) {
   const live = {};
   for (const c of state.chargers) for (const k of c.connectors)
     if (k.session) live[k.session.transaction_id] = k.session.energy_wh;
-  return `<table><thead><tr><th>Started</th>${many ? "<th>Charger</th>" : ""}<th class="num">Duration</th><th class="num">Energy</th><th>Ended</th></tr></thead><tbody>
+  return `<table><thead><tr><th>Started</th>${many ? "<th>Charger</th>" : ""}<th class="num">Duration</th><th class="num">Energy</th><th>Result</th></tr></thead><tbody>
     ${sessions.map(s => {
       const running = !s.stop_ts;
       const energy = running ? (s.id in live ? fmtKWh(live[s.id]) : "–") : fmtKWh(s.energy_wh);
-      const end = running ? `<span class="live">In progress</span>` : (STOP_REASONS[s.stop_reason] || esc(s.stop_reason) || "Ended");
-      return `<tr><td class="when">${fmtWhen(s.start_ts)}</td>${many ? `<td>${esc(s.charger_id)}</td>` : ""}
-        <td class="num">${fmtDur(s.start_ts, s.stop_ts)}</td><td class="num when">${energy}</td><td class="muted">${end}</td></tr>`;
+      const result = running ? `<span class="live">In progress</span>` : (STOP_REASONS[s.stop_reason] || esc(s.stop_reason) || "Ended");
+      return `<tr><td class="nowrap">${fmtWhen(s.start_ts)}</td>${many ? `<td>${esc(s.charger_id)}</td>` : ""}
+        <td class="num nowrap">${fmtDur(s.start_ts, s.stop_ts)}</td><td class="num nowrap">${energy}</td><td class="muted">${result}</td></tr>`;
     }).join("")}
   </tbody></table>`;
 }
 
 function render() {
   if (!state) return;
-  const box = document.getElementById("chargers");
-  const busy = box.querySelector("button[data-busy]");
+  const box = $("#chargers");
   const focused = document.activeElement;
-  const dragging = focused && box.contains(focused) && focused.matches("input");
-  if (!dragging && !busy) {
-    const html = state.chargers.length
+  const dragging = focused && box.contains(focused) && focused.matches("input[type=range]");
+  if (!dragging && !box.querySelector("button[data-busy]")) {
+    morph(box, state.chargers.length
       ? state.chargers.map(renderCharger).join("")
       : `<div class="card empty">No charger has connected yet.<br><br>
          In your charger's settings, set the OCPP backend URL to <code>ws://${esc(location.hostname)}:9000/</code><br>
-         <span class="muted">(OCPP 1.6J. Many chargers add their own ID to the end of the URL.)</span></div>`;
-    if (html !== lastHtml) {
-      // Rewriting the HTML would drop keyboard focus: put it back on the same control.
-      const fk = focused && box.contains(focused) ? focused.dataset.fk : null;
-      box.innerHTML = html;
-      lastHtml = html;
-      if (fk) box.querySelector(`[data-fk="${CSS.escape(fk)}"]`)?.focus({preventScroll: true});
-    }
+         <span class="muted">(OCPP 1.6J. Many chargers add their own ID to the end of the URL.)</span></div>`);
   }
-  document.getElementById("sessions").innerHTML = renderSessions(state.sessions);
+  $(".sessions").hidden = false;
+  morph($("#sessions"), renderSessions(state.sessions));
+  // Screen readers hear a change of state, not every refresh.
+  const said = [];
+  for (const c of state.chargers) {
+    const k = c.connectors.find(x => x.session) || c.connectors[0];
+    const head = k ? connectorStatus(c, k).head.replace(/ at .*/, "") : (c.online ? "Online" : "Offline");
+    if (lastHead[c.id] !== undefined && lastHead[c.id] !== head) said.push(`${c.id}: ${head}`);
+    lastHead[c.id] = head;
+  }
+  if (said.length) $("#announce").textContent = said.join(". ");
   const c = state.chargers[0];
   if (c) {
     const k = c.connectors.find(x => x.session) || c.connectors[0];
@@ -612,22 +757,35 @@ function render() {
   }
 }
 
+function showStale() {
+  const lease = state?.failsafe.lease_minutes;
+  const ends = state?.chargers.map(c => c.limit_expires).filter(Boolean).sort().pop();
+  const promise = !state ? "" : lease > 0
+    ? `If the Pi itself is down, your car still charges: ${state.chargers.some(c => c.limit_a != null)
+        ? `limits and pauses end on their own${ends ? ` by about ${fmtClock(ends)}` : ` within ${lease} min`} and the charger goes back to full power.`
+        : "there's no limit to lift, the charger just carries on."}`
+    : "If the Pi itself is down, limits and pauses stay as they were.";
+  $("#stale").innerHTML = icon("bad") + `<div>
+    <b>Can't reach the Pi${lastOk ? ` since ${fmtClock(lastOk)}` : ""}. Retrying…</b>
+    <p>If you're away from home, check that your phone is on your home Wi-Fi or Tailscale. ${promise}</p></div>`;
+}
+
 async function poll() {
-  const conn = document.getElementById("conn");
+  const conn = $("#conn");
   try {
     state = await api("/api/state");
     lastOk = new Date();
-    conn.textContent = "Updated " + lastOk.toLocaleTimeString();
-    document.body.classList.remove("stale");
+    conn.textContent = "Updated " + fmtClock(lastOk);
+    if (stale) { stale = false; document.body.classList.remove("stale"); }
     render();
-    if (logFor && document.getElementById("log-dlg").open) loadLog();
+    if (logFor && $("#log-dlg").open) loadLog();
   } catch (e) {
-    conn.textContent = "Not updating";
-    if (!document.body.classList.contains("stale")) {
-      document.getElementById("stale").innerHTML = icon("bad") + `<span>${lastOk
-        ? `Can't reach the Pi since ${lastOk.toLocaleTimeString()}. What's below is from then, not live.`
-        : "Can't reach the Pi. Check that it's on and connected."}</span>`;
+    conn.textContent = "Retrying…";
+    if (!stale) {
+      stale = true;
+      showStale();
       document.body.classList.add("stale");
+      if (state) render(); else $("#chargers").innerHTML = "";
     }
   }
 }
@@ -636,9 +794,10 @@ async function poll() {
 // Turns the charger's answer into a sentence.
 function describe(result, msg) {
   const text = typeof result === "string" ? result : "Accepted";
-  const [status, note] = [text.split(" (")[0], text.includes(" (") ? text.slice(text.indexOf(" (") + 2, -1) : ""];
-  const extra = note ? ` Note: ${note}.` : "";
-  if (status === "Accepted" || status === "Unknown") return [msg.ok + extra, false];
+  const cut = text.indexOf(" (");
+  const status = cut < 0 ? text : text.slice(0, cut);
+  const extra = cut < 0 ? "" : ` Note: ${text.slice(cut + 2, -1)}.`;
+  if (status === "Accepted" || status === "Unknown" || /^\[/.test(status)) return [msg.ok + extra, false];
   if (status === "Scheduled") return [(msg.scheduled || msg.ok + " It happens when the current session ends.") + extra, false];
   if (status === "RebootRequired") return [msg.ok + " It takes effect after the charger restarts." + extra, false];
   if (status === "Rejected") return [`${msg.fail}: the charger refused.${msg.rejected ? " " + msg.rejected : ""}`, true];
@@ -647,198 +806,250 @@ function describe(result, msg) {
 }
 
 // Returns the charger's answer, or null if the command failed.
-async function run(btn, msg, path, body) {
-  btn.disabled = true; btn.dataset.busy = "1";
+async function run(btn, msg, path, body, action = null) {
+  if (btn) { btn.disabled = true; btn.dataset.busy = "1"; }
   try {
     const r = await api(path, body);
     const [text, err] = describe(r.result, msg);
-    toast(text, {err});
+    toast(text, {err, action: err ? null : action});
     return err ? null : (r.result ?? "Accepted");
   } catch (e) {
     const hint = /not connected|offline|timed? ?out/i.test(e.message) ? " Check that the charger is online, then try again." : "";
     toast(`${msg.fail}: ${e.message}.${hint}`, {err: true});
     return null;
   } finally {
-    delete btn.dataset.busy; btn.disabled = false;
-    lastHtml = "";
+    if (btn) { delete btn.dataset.busy; btn.disabled = false; }
     poll();
   }
 }
 
 function setDraft(cid, value) {
-  const base = state?.chargers.find(c => c.id === cid)?.limit_a ?? null;
-  draftLimit[cid] = {value, base};
+  draftLimit[cid] = {value, base: findCharger(cid)?.limit_a ?? null};
 }
 
-const box = document.getElementById("chargers");
+function nextOccurrence(hhmm) {
+  const [h, m] = hhmm.split(":").map(Number);
+  const t = new Date(); t.setHours(h, m, 0, 0);
+  if (t <= new Date()) t.setDate(t.getDate() + 1);
+  return t;
+}
+
+const box = $("#chargers");
 box.addEventListener("input", e => {
   const id = e.target.dataset.slider;
   if (id == null) return;
-  const v = +e.target.value;
+  const v = +e.target.value, c = findCharger(id);
   setDraft(id, v);
   e.target.setAttribute("aria-valuetext", v + " amps");
-  const sec = e.target.closest(".section");
-  sec.querySelector(".amps").textContent = v + " A";
-  const c = state.chargers.find(x => x.id === id), apply = sec.querySelector('[data-act="limit"]');
-  if (c?.limit_a === 0) {
-    apply.textContent = `Resume at ${v} A`;
-  } else {
-    const changed = v !== c?.limit_a;
-    apply.disabled = !changed; apply.className = changed ? "primary" : "";
-    apply.textContent = changed ? `Set limit to ${v} A` : `${v} A is set`;
-  }
-  sec.querySelectorAll('[data-act="preset"]').forEach(b => b.setAttribute("aria-pressed", +b.dataset.amps === v));
+  const ed = e.target.closest(".editor"), changed = v !== c?.limit_a;
+  ed.querySelector(".amps").textContent = v + " A";
+  ed.querySelector(".draft").textContent = changed ? `New: ${v} A, not set yet` : "";
+  const set = ed.querySelector('[data-act="limit"]');
+  set.disabled = !changed;
+  set.textContent = c?.limit_a === 0 ? `Resume at ${v} A` : `Set limit to ${v} A`;
+  ed.querySelectorAll('[data-act="preset"]').forEach(b => b.setAttribute("aria-pressed", +b.dataset.amps === v));
 });
 box.addEventListener("change", e => {
-  if (e.target.dataset.slider != null) { lastHtml = ""; e.target.blur(); render(); }
+  if (e.target.dataset.slider != null) render();
 });
 box.addEventListener("click", e => {
-  // Remember panels the user opened/closed by hand across re-renders.
+  // Remember panels the user opened/closed by hand across refreshes.
   const summary = e.target.closest("summary");
   if (!summary) return;
   const d = summary.parentElement, willOpen = !d.open;
   if (d.dataset.more != null) willOpen ? openMore.add(d.dataset.more) : openMore.delete(d.dataset.more);
   if (d.dataset.safety != null) safetyOpen[d.dataset.safety] = willOpen;
-  setTimeout(() => { lastHtml = ""; }, 0);
 });
 
-box.addEventListener("click", e => {
+box.addEventListener("click", async e => {
   const btn = e.target.closest("button[data-act]");
   if (!btn) return;
-  const cid = btn.dataset.cid, base = `/api/chargers/${encodeURIComponent(cid)}`;
+  const cid = btn.dataset.cid, base = `/api/chargers/${encodeURIComponent(cid ?? "")}`;
   const connector_id = +btn.dataset.conn || 1;
-  const lease = state.failsafe.lease_minutes;
-  const done = ok => { if (ok) delete draftLimit[cid]; };
+  const c = findCharger(cid), within = leaseText();
+  const done = r => { if (r) { delete draftLimit[cid]; delete editing[cid]; render(); } return r; };
+  const focusIn = sel => requestAnimationFrame(() => box.querySelector(`[data-key="charger-${CSS.escape(cid)}"] ${sel}`)?.focus());
   switch (btn.dataset.act) {
     case "start":
       return run(btn, {ok: "Asked the charger to start charging", fail: "Couldn't start charging",
                        rejected: "Is a car plugged in and ready?"}, base + "/start", {connector_id});
-    case "stop": {
-      // Stopping ends the session; some chargers then need re-plugging. Give a moment to undo.
-      const key = `${cid}:${connector_id}`;
-      stopping[key] = setTimeout(() => {
-        delete stopping[key];
-        run(btn, {ok: "Session stopped", fail: "Couldn't stop the session"}, base + "/stop", {connector_id});
-      }, 5000);
-      lastHtml = ""; render();
-      return toast("Stopping the session in 5 seconds.", {ms: 5000, action: {label: "Undo", run: () => {
-        clearTimeout(stopping[key]); delete stopping[key]; lastHtml = ""; render();
-      }}});
-    }
+    case "stop":
+      // Sent at once, so it can't get lost if the phone locks. The undo starts it again.
+      return run(btn, {ok: "Session stopped", fail: "Couldn't stop the session"}, base + "/stop", {connector_id},
+                 {label: "Start again", run: () => run(null, {ok: "Asked the charger to start again", fail: "Couldn't start again"},
+                                                        base + "/start", {connector_id})});
+    case "edit":
+      editing[cid] = "limit"; render(); return focusIn("input[type=range]");
+    case "pause-menu":
+      editing[cid] = "pause"; render(); return focusIn("input[type=time]");
+    case "edit-close":
+      delete editing[cid]; delete draftLimit[cid]; render(); return focusIn('[data-act="edit"]');
     case "preset":
-      setDraft(cid, +btn.dataset.amps); lastHtml = ""; return render();
+      setDraft(cid, +btn.dataset.amps); return render();
     case "limit": {
-      const amps = +btn.closest(".section").querySelector("input[type=range]").value;
-      const resume = state.chargers.find(c => c.id === cid)?.limit_a === 0;
-      return run(btn, resume ? {ok: `Resumed at ${amps} A`, fail: "Couldn't resume"}
-                             : {ok: `Limit set to ${amps} A`, fail: `Couldn't set the limit to ${amps} A`},
-                 base + "/limit", {amps}).then(done);
+      const amps = +btn.closest(".editor").querySelector("input[type=range]").value;
+      return done(await run(btn, c?.limit_a === 0 ? {ok: `Resumed at ${amps} A`, fail: "Couldn't resume"}
+                                                  : {ok: `Limit set to ${amps} A`, fail: `Couldn't set the limit to ${amps} A`},
+                            base + "/limit", {amps}));
+    }
+    case "resume": {
+      const amps = resumeAmps(c);
+      return done(await run(btn, {ok: `Resumed at ${amps} A`, fail: "Couldn't resume"}, base + "/limit", {amps}));
     }
     case "pause":
-      return run(btn, {ok: lease > 0 ? `Paused. If the Pi stops, charging resumes on its own within ${lease} min.` : "Paused.",
-                       fail: "Couldn't pause"}, base + "/limit", {amps: 0}).then(done);
+      return done(await run(btn, {ok: `Paused. The car won't charge until you resume${within ? `, or ${within} if the Pi stops` : ""}.`,
+                                  fail: "Couldn't pause"}, base + "/limit", {amps: 0}));
+    case "pause-until": {
+      const value = btn.closest(".editor").querySelector("input[type=time]").value;
+      if (!value) return toast("Pick a time to pause until.", {err: true});
+      const until = nextOccurrence(value);
+      return done(await run(btn, {ok: `Paused until ${fmtClock(until)}`, fail: "Couldn't pause"},
+                            base + "/limit", {amps: 0, until: until.toISOString()}));
+    }
     case "clear-limit":
-      if (!confirm("Remove the limit?\n\nThe charger can then draw its own maximum current. If the limit protects your main fuse, set a higher limit instead.")) return;
-      return run(btn, {ok: "Limit removed: the charger can use its own maximum", fail: "Couldn't remove the limit"}, base + "/clear-limit", {}).then(done);
+      if (!await ask({title: "Remove the limit?", action: "Remove limit",
+          text: "The charger can then draw its own maximum current. If the limit protects your main fuse, set a higher limit instead."})) return;
+      return done(await run(btn, {ok: "Limit removed: the charger can use its own maximum", fail: "Couldn't remove the limit"},
+                            base + "/clear-limit", {}));
     case "enable":
-      return run(btn, {ok: "Charger enabled", fail: "Couldn't enable the charger"}, base + "/availability", {operative: true});
+      return run(btn, btn.dataset.label === "cancel"
+        ? {ok: "The scheduled disable is cancelled", fail: "Couldn't cancel the disable"}
+        : {ok: "Charger enabled", fail: "Couldn't enable the charger"}, base + "/availability", {operative: true});
     case "disable":
-      if (!confirm("Disable the charger?\n\nIt won't charge until it's enabled again, and that doesn't end if the Pi dies: it stays disabled.\n\nTo stop charging for a while, use Pause instead: a pause ends on its own if the Pi stops.")) return;
+      if (!await ask({title: "Disable the charger?", action: "Disable charger", danger: true,
+          text: "It won't charge until it's enabled again, and that doesn't end if the Pi dies: it stays disabled.\n\nTo stop charging for a while, use Pause instead: a pause ends on its own if the Pi stops."})) return;
       return run(btn, {ok: "Charger disabled", fail: "Couldn't disable the charger",
-                       scheduled: "The charger will be disabled when the current session ends."},
-                 base + "/availability", {operative: false})
-        .then(r => { if (r && String(r).startsWith("Scheduled")) { pendingDisable[cid] = true; lastHtml = ""; render(); } });
+                       scheduled: "The charger will be disabled when the current session ends. You can cancel that until then."},
+                 base + "/availability", {operative: false});
     case "refresh":
       run(btn, {ok: "Asked the charger for its status", fail: "Couldn't refresh"}, base + "/trigger", {message: "StatusNotification"});
       return api(base + "/trigger", {message: "MeterValues"}).catch(() => {});
     case "reset-soft":
-      if (!confirm("Restart the charger? A running session will be stopped.")) return;
+      if (!await ask({title: "Restart the charger?", action: "Restart", text: "A running session will be stopped."})) return;
       return run(btn, {ok: "The charger is restarting", fail: "Couldn't restart the charger"}, base + "/reset", {hard: false});
     case "reset-hard":
-      if (!confirm("Hard reset the charger? It's cut off and restarted at once, and a running session is stopped. Use this only if Restart doesn't help.")) return;
+      if (!await ask({title: "Hard reset the charger?", action: "Hard reset", danger: true,
+          text: "It's cut off and restarted at once, and a running session is stopped. Use this only if Restart doesn't help."})) return;
       return run(btn, {ok: "The charger is being hard reset", fail: "Couldn't reset the charger"}, base + "/reset", {hard: true});
     case "safety-check":
       return run(btn, {ok: "Checked the charger's settings", fail: "Couldn't check the charger's settings"}, base + "/safety-check", {});
+    case "dismiss": case "undismiss":
+      return run(btn, {ok: btn.dataset.act === "dismiss" ? "Set aside. You can show it again any time." : "Shown again",
+                       fail: "Couldn't save that"}, "/api/safety/dismiss",
+                 {id: btn.dataset.item, dismissed: btn.dataset.act === "dismiss"});
     case "fix": {
       const {key, value} = btn.dataset;
-      if (!confirm(`Change the charger setting ${key} to ${value}?`)) return;
+      if (!await ask({title: "Change a charger setting?", action: "Change it", text: `${key} will be set to ${value}.`})) return;
       // Re-check only if the charger took the change; a failure was already shown.
       return run(btn, {ok: `Changed ${key} to ${value}`, fail: `Couldn't change ${key}`}, base + "/config", {key, value})
         .then(ok => ok && api(base + "/safety-check", {}).then(poll)).catch(() => {});
     }
     case "config": return openConfig(cid);
-    case "log": logFor = cid; document.getElementById("log-dlg").showModal(); return loadLog();
+    case "log": logFor = cid; $("#log-dlg").showModal(); return loadLog();
+  }
+});
+box.addEventListener("keydown", e => {
+  if (e.key === "Escape" && e.target.closest(".editor")) {
+    const cid = e.target.closest("[data-key^='charger-']").dataset.key.slice(8);
+    delete editing[cid]; delete draftLimit[cid]; render();
   }
 });
 
 // ---- configuration dialog -----------------------------------------------------
-let cfgCid = null, cfgKeys = [], cfgDraft = {};
+// Unsaved edits are kept per charger, also when the dialog is closed.
+let cfgCid = null, cfgKeys = [];
+const cfgDrafts = {};
+const isBool = v => /^(true|false)$/i.test(String(v).trim());
+const isNum = v => /^-?\d+$/.test(String(v).trim());
+const isTrue = v => /^(true|1|yes|on|enabled?)$/i.test(String(v).trim());
+function boolText(original, on) {      // "true"/"false" in the key's own capitalisation
+  const word = on ? "true" : "false", o = String(original).trim();
+  return o === o.toUpperCase() ? word.toUpperCase() : o[0] === o[0].toUpperCase() ? word[0].toUpperCase() + word.slice(1) : word;
+}
+function keyHelp(key) {
+  const auto = findCharger(cfgCid)?.safety?.autostart_key?.split(" = ")[0];
+  return key === auto ? AUTOSTART_HELP : KEY_HELP[key];
+}
 async function openConfig(cid) {
-  cfgCid = cid; cfgDraft = {};
-  document.getElementById("cfg-body").textContent = "Loading…";
-  document.getElementById("cfg-filter").value = "";
-  document.getElementById("cfg-dlg").showModal();
+  cfgCid = cid;
+  cfgDrafts[cid] ??= {};
+  $("#cfg-body").textContent = "Loading…";
+  $("#cfg-filter").value = "";
+  $("#cfg-dlg").showModal();
   try {
     const r = await api(`/api/chargers/${encodeURIComponent(cid)}/config`);
     cfgKeys = r.result.keys;
     renderConfig();
   } catch (e) {
-    document.getElementById("cfg-body").textContent = "Couldn't load the configuration: " + e.message;
+    $("#cfg-body").textContent = "Couldn't load the configuration: " + e.message;
   }
 }
-const isTrue = v => /^(true|1|yes|on|enabled?)$/i.test(String(v).trim());
 function renderConfig() {
-  const f = document.getElementById("cfg-filter").value.toLowerCase();
+  const drafts = cfgDrafts[cfgCid], f = $("#cfg-filter").value.toLowerCase();
   const keys = cfgKeys.filter(k => String(k.key ?? "").toLowerCase().includes(f))
-    .sort((a, b) => (b.key in KEY_HELP) - (a.key in KEY_HELP));
-  if (!keys.length) { document.getElementById("cfg-body").innerHTML = `<p class="muted">No setting matches.</p>`; return; }
-  document.getElementById("cfg-body").innerHTML = `<table><thead><tr><th>Setting</th><th>Value</th><th></th></tr></thead><tbody>
+    .sort((a, b) => !!keyHelp(b.key) - !!keyHelp(a.key) || (b.key === findCharger(cfgCid)?.safety?.autostart_key?.split(" = ")[0]) - (a.key === findCharger(cfgCid)?.safety?.autostart_key?.split(" = ")[0]));
+  if (!keys.length) { $("#cfg-body").innerHTML = `<p class="muted">No setting matches.</p>`; return; }
+  $("#cfg-body").innerHTML = `<table><thead><tr><th>Setting</th><th>Value</th><th></th></tr></thead><tbody>
     ${keys.map(k => {
-      const help = KEY_HELP[k.key], value = cfgDraft[k.key] ?? k.value;
+      const help = keyHelp(k.key), value = drafts[k.key] ?? k.value, key = esc(k.key);
       const off = help && help[1] === "true" && !isTrue(k.value);
-      return `<tr>
-        <td><span class="key">${esc(k.key)}</span>${k.readonly ? ' <span class="muted">(read-only)</span>' : ""}
-          ${help ? `<div class="desc">${help[0]}</div>` : ""}${off ? `<span class="rec">Recommended: on</span>` : ""}
-          ${k.key in cfgDraft ? ` <span class="edited">· not saved</span>` : ""}</td>
-        <td class="val"><input type="text" value="${esc(value)}" data-key="${esc(k.key)}" aria-label="${esc(k.key)}" ${k.readonly ? "disabled" : ""}></td>
-        <td class="act">${k.readonly ? "" : `<button data-save="${esc(k.key)}">Save</button>`}</td></tr>`;
+      const ro = k.readonly ? "disabled" : "";
+      const input = isBool(k.value)
+        ? `<label class="switch"><input type="checkbox" role="switch" data-key="${key}" ${isTrue(value) ? "checked" : ""} ${ro}>
+             <span>${isTrue(value) ? "On" : "Off"}</span></label>`
+        : `<input type="${isNum(k.value) ? "number" : "text"}" value="${esc(value)}" data-key="${key}" aria-label="${key}" ${ro}>`;
+      return `<tr data-row="${key}">
+        <td><span class="key">${key}</span>${k.readonly ? ' <span class="muted">(read-only)</span>' : ""}
+          ${help ? `<div class="desc">${help[0]}</div>` : ""}${off ? `<span class="rec">Recommended: ${esc(boolText(k.value, true))}</span>` : ""}
+          <span class="edited" ${k.key in drafts ? "" : "hidden"}> · not saved</span></td>
+        <td class="val">${input}</td>
+        <td class="act">${k.readonly ? "" : `<button data-save="${key}" ${k.key in drafts ? "" : "disabled"}>Save</button>`}</td></tr>`;
     }).join("")}
   </tbody></table>`;
 }
-document.getElementById("cfg-filter").addEventListener("input", renderConfig);
-document.getElementById("cfg-body").addEventListener("input", e => {
-  const key = e.target.dataset.key;
-  if (key != null) cfgDraft[key] = e.target.value;
-});
-document.getElementById("cfg-body").addEventListener("click", async e => {
+function configEdited(input) {
+  const key = input.dataset.key, k = cfgKeys.find(x => x.key === key), drafts = cfgDrafts[cfgCid];
+  const value = input.type === "checkbox" ? boolText(k.value, input.checked) : input.value;
+  if (input.type === "checkbox") input.nextElementSibling.textContent = input.checked ? "On" : "Off";
+  if (value === k.value) delete drafts[key]; else drafts[key] = value;
+  const row = input.closest("tr");
+  row.querySelector(".edited").hidden = !(key in drafts);
+  row.querySelector("[data-save]").disabled = !(key in drafts);
+}
+$("#cfg-filter").addEventListener("input", renderConfig);
+$("#cfg-body").addEventListener("input", e => { if (e.target.dataset.key != null) configEdited(e.target); });
+$("#cfg-body").addEventListener("change", e => { if (e.target.type === "checkbox") configEdited(e.target); });
+$("#cfg-body").addEventListener("click", async e => {
   const key = e.target.dataset.save;
   if (key == null) return;
-  const value = e.target.closest("tr").querySelector("input").value;
+  const value = cfgDrafts[cfgCid][key];
+  if (keyHelp(key) && !await ask({title: "Change this charger setting?", action: "Save",
+      text: `${key} will be set to ${value}. It affects whether the car charges when the Pi is down.`})) return;
   const r = await run(e.target, {ok: `Saved ${key}`, fail: `Couldn't save ${key}`},
                       `/api/chargers/${encodeURIComponent(cfgCid)}/config`, {key, value});
   if (r) {
     const k = cfgKeys.find(x => x.key === key); if (k) k.value = value;
-    delete cfgDraft[key];
+    delete cfgDrafts[cfgCid][key];
     renderConfig();
   }
 });
 
-// ---- log dialog -----------------------------------------------------------------
+// ---- messages dialog ------------------------------------------------------------
 async function loadLog() {
   try {
     const r = await api(`/api/chargers/${encodeURIComponent(logFor)}/log`);
-    const pre = document.getElementById("log-body"), scroller = document.getElementById("log-dlg");
+    const pre = $("#log-body"), scroller = $("#log-dlg");
     const atBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 20;
     pre.innerHTML = r.result.map(ev =>
-      `<span class="${ev.dir}">${new Date(ev.ts).toLocaleTimeString()} ${{tx: "→", rx: "←"}[ev.dir] || "•"} ${esc(ev.msg)}</span>`).join("\n") || "No traffic yet.";
+      `<span class="${ev.dir}">${fmtClock(ev.ts)} ${{tx: "→", rx: "←"}[ev.dir] || "•"} ${esc(ev.msg)}</span>`).join("\n") || "No messages yet.";
     if (atBottom) scroller.scrollTop = scroller.scrollHeight;
   } catch (e) {
-    document.getElementById("log-body").textContent = "Couldn't load the log: " + e.message;
+    $("#log-body").textContent = "Couldn't load the messages: " + e.message;
   }
 }
 
 document.querySelectorAll("dialog [data-close]").forEach(b => b.addEventListener("click", () => b.closest("dialog").close()));
-document.getElementById("log-dlg").addEventListener("close", () => { logFor = null; });
+$("#log-dlg").addEventListener("close", () => { logFor = null; });
 
 poll();
 setInterval(poll, 3000);
