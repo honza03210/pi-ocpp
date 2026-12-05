@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from aiohttp import BasicAuth
+import base64
 from aiohttp.test_utils import TestClient, TestServer
 from ocpp.v16 import call
 from websockets.asyncio.client import connect
@@ -25,6 +25,11 @@ from test_sim import CID, SimTestCase, eventually  # noqa: E402  (also sets up s
 from app import build_web_app, ensure_ui_password  # noqa: E402
 from chargepoint import Charger  # noqa: E402
 from sim_charger import Wallbox  # noqa: E402
+
+
+def basic_auth(user: str, password: str) -> dict:
+    token = base64.b64encode(f"{user}:{password}".encode()).decode()
+    return {"Authorization": "Basic " + token}
 
 
 def iso(dt: datetime) -> str:
@@ -52,7 +57,10 @@ class SetupRaceTests(SimTestCase):
         url = f"ws://127.0.0.1:{self.port}/RACE"
         sockets = await asyncio.gather(*(connect(url, subprotocols=["ocpp1.6"]) for _ in range(3)))
         self.sockets.extend(sockets)
-        await eventually(lambda: len(online_chargers("RACE")) == 1, what="one connection left")
+        # Wait until all three have been set up (a Charger is online from creation,
+        # before it's registered), then exactly one may be left.
+        await eventually(lambda: len(created) == 3 and "RACE" in self.cs.chargers
+                         and len(online_chargers("RACE")) == 1, what="one connection left")
         self.assertIs(online_chargers("RACE")[0], self.cs.chargers["RACE"])
         await eventually(lambda: sum(ws.state.name == "OPEN" for ws in sockets) == 1,
                          what="the others closed")
@@ -147,16 +155,16 @@ class WebTests(SimTestCase):
         self.client = TestClient(TestServer(build_web_app(self.cs)))
         await self.client.start_server()
         self.addAsyncCleanup(self.client.close)
-        self.auth = BasicAuth("admin", "x")
+        self.auth = basic_auth("admin", "x")
 
     async def post(self, path, body):
-        r = await self.client.post(f"/api/chargers/{CID}/{path}", json=body, auth=self.auth)
+        r = await self.client.post(f"/api/chargers/{CID}/{path}", json=body, headers=self.auth)
         return r.status, await r.json()
 
     async def test_security_headers_everywhere(self):
         for path, auth, status in (("/", self.auth, 200), ("/api/state", None, 401),
                                    ("/nope", self.auth, 404)):
-            r = await self.client.get(path, auth=auth)
+            r = await self.client.get(path, headers=auth or {})
             self.assertEqual(r.status, status, path)
             self.assertEqual(r.headers.get("X-Frame-Options"), "DENY", path)
             self.assertIn("frame-ancestors 'none'", r.headers.get("Content-Security-Policy", ""), path)
@@ -229,7 +237,7 @@ class DatabaseErrorTests(SimTestCase):
         self.addAsyncCleanup(client.close)
         with mock.patch.object(self.cs.store, "recent_sessions",
                                side_effect=sqlite3.OperationalError("disk I/O error")):
-            r = await client.get("/api/state", auth=BasicAuth("admin", "x"))
+            r = await client.get("/api/state", headers=basic_auth("admin", "x"))
             body = await r.json()
         self.assertEqual((r.status, body["sessions"], len(body["chargers"])), (200, [], 1))
 
