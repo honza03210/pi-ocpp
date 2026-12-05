@@ -81,14 +81,44 @@ In the charger's installer app or web page, set:
 The charger should appear in the UI within a few seconds. If it doesn't, check
 `journalctl -u ocpp-server -f`.
 
-## 4. Make sure you can still charge when the Pi is down
+## 4. Overnight failsafe: the car gets charged even if the Pi dies
 
-Open **More → Configuration…** in the UI and check these keys (names are from the OCPP 1.6 standard):
+The setup is **fail-open**. The charger starts charging by itself when you plug in,
+and the Pi only *holds it back* (limits, pauses). If the Pi dies, the charger falls
+back to plain full-power charging. Four parts make this work:
 
-- `LocalAuthorizeOffline` = `true` and/or `AllowOfflineTxForUnknownId` = `true`, **or**
-  turn on the charger's own "free charging / plug and charge / no authorization" mode.
-- Then test it: stop the service (`sudo systemctl stop ocpp-server`), plug in the car,
-  and make sure it charges.
+| Part | What happens if the Pi dies at 1 am |
+|---|---|
+| **Charger starts on plug-in** (free vend / autostart / no authorization) | A car plugged in later still starts charging |
+| **Expiring limits** (`LIMIT_LEASE_MINUTES`, default 60) | A pause or low limit expires on the charger within 60 min, then it charges at full power |
+| **Phone alert** (`HEALTHCHECK_URL`) | You get a notification within a few minutes |
+| **Watchdogs** (installed by `install.sh`) | A frozen app is restarted, and a frozen Pi is rebooted |
+
+The **Overnight safety** panel on each charger shows the state of all of these. It
+reads the charger's configuration when the charger connects and offers one-click fixes
+where it can (for example turning on a `FreeVendActive`-style key). Autostart keys
+aren't part of the OCPP standard, so if the panel says it couldn't tell, find the
+setting in the charger's installer app.
+
+**How expiring limits work:** every limit is sent with a `validTo` time `LIMIT_LEASE_MINUTES`
+ahead, and the server renews it every quarter of that time. Once the server stops,
+nobody renews it, the profile expires on the charger and the charger goes back to its
+own maximum. When the Pi comes back, it re-applies your limit.
+
+### Test it once with your real charger (10 minutes)
+
+1. Set `LIMIT_LEASE_MINUTES=5` in `/etc/ocpp-server.env` and restart the service.
+2. Plug in the car, let it charge, then press **Pause (0 A)**. Charging should stop.
+3. Simulate a dead Pi: `sudo systemctl stop ocpp-server`.
+4. Within about 5 minutes the car should start charging again at full power. If it
+   doesn't, your charger ignores `validTo`. Tell me and we'll handle it another way.
+5. Unplug the car and plug it back in, with the service still stopped. It must start
+   charging on its own. If it doesn't, turn on free vend / autostart in the charger.
+6. `sudo systemctl start ocpp-server`, then set `LIMIT_LEASE_MINUTES` back to 60.
+
+Also check the charger's clock: `validTo` is an absolute time, and the server sets the
+charger's clock on every boot (BootNotification). A charger with a badly wrong clock
+would expire limits too early or too late.
 
 A session that's already running keeps going if the Pi crashes. The charger reports
 the meter data once the Pi is back.
@@ -121,6 +151,9 @@ pointing at the Pi's local IP.
 | `PROFILE_KIND` | `Relative` | Try `Absolute` if your charger rejects limits |
 | `REAPPLY_LIMIT` | 1 | Re-send the saved limit after the charger reboots |
 | `HEARTBEAT_INTERVAL` | 60 | Seconds, sent to the charger on boot |
+| `LIMIT_LEASE_MINUTES` | 60 | Limits/pauses expire on the charger this long after the Pi stops renewing them (0 = never, not fail-safe) |
+| `HEALTHCHECK_URL` | empty | Uptime monitor ping URL (e.g. healthchecks.io) for phone alerts |
+| `HEALTHCHECK_INTERVAL` / `HEALTHCHECK_GRACE` | 60 / 300 | Ping every N s; report failure when no charger has been connected for N s |
 
 ## How the current limit works
 

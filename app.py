@@ -16,11 +16,14 @@ import logging
 import os
 import secrets
 import signal
+import socket
+import time
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from pathlib import Path
 from urllib.parse import unquote
 
+import aiohttp
 from aiohttp import web
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
@@ -55,6 +58,10 @@ class Config:
     response_timeout: int = 30
     profile_kind: str = "Relative"
     reapply_limit: bool = True
+    limit_lease_minutes: int = 60       # 0 = limits never expire (not fail-safe)
+    healthcheck_url: str = ""           # e.g. https://hc-ping.com/<uuid>
+    healthcheck_interval: int = 60
+    healthcheck_grace: int = 300        # charger may be offline this long before we report failure
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -77,7 +84,26 @@ class Config:
             response_timeout=int(e("RESPONSE_TIMEOUT", "30")),
             profile_kind=e("PROFILE_KIND", "Relative"),
             reapply_limit=e("REAPPLY_LIMIT", "1") != "0",
+            limit_lease_minutes=int(e("LIMIT_LEASE_MINUTES", "60")),
+            healthcheck_url=e("HEALTHCHECK_URL", "").strip(),
+            healthcheck_interval=int(e("HEALTHCHECK_INTERVAL", "60")),
+            healthcheck_grace=int(e("HEALTHCHECK_GRACE", "300")),
         )
+
+
+def sd_notify(message: str) -> None:
+    """Tell systemd we're alive (Type=notify + WatchdogSec). No-op elsewhere."""
+    addr = os.environ.get("NOTIFY_SOCKET")
+    if not addr or not hasattr(socket, "AF_UNIX"):
+        return
+    if addr.startswith("@"):
+        addr = "\0" + addr[1:]
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+            s.connect(addr)
+            s.sendall(message.encode())
+    except OSError as e:
+        log.warning("sd_notify failed: %s", e)
 
 
 def parse_basic(header: str | None) -> tuple[str, str] | None:
@@ -103,6 +129,33 @@ class CentralSystem:
         self.cfg = cfg
         self.store = store
         self.chargers: dict[str, Charger] = {}
+        self.health: dict = {"configured": bool(cfg.healthcheck_url)}
+        self._charger_seen = time.monotonic()
+
+    async def health_loop(self) -> None:
+        """Ping an uptime monitor (e.g. healthchecks.io) so your phone gets an alert
+        when the Pi dies: the monitor notices the pings stopped. If the Pi is fine
+        but no charger has been connected for a while, report a failure instead."""
+        url = self.cfg.healthcheck_url
+        if not url:
+            return
+        timeout = aiohttp.ClientTimeout(total=20)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            while True:
+                online = any(c.online for c in self.chargers.values())
+                if online:
+                    self._charger_seen = time.monotonic()
+                healthy = online or time.monotonic() - self._charger_seen < self.cfg.healthcheck_grace
+                target = url if healthy else url.rstrip("/") + "/fail"
+                try:
+                    async with session.get(target) as r:
+                        ok = r.status < 400
+                    self.health = {"configured": True, "last_ping": utcnow(), "ok": ok,
+                                   "reported": "ok" if healthy else "charger offline"}
+                except Exception as e:  # network down etc.; try again next round
+                    self.health = {"configured": True, "last_ping": utcnow(), "ok": False,
+                                   "error": str(e) or type(e).__name__}
+                await asyncio.sleep(self.cfg.healthcheck_interval)
 
     # Called by websockets before the handshake completes.
     def process_request(self, connection, request):
@@ -176,6 +229,7 @@ def build_web_app(cs: CentralSystem) -> web.Application:
             "chargers": [c.to_dict() for c in sorted(cs.chargers.values(), key=lambda c: c.id)],
             "sessions": cs.store.recent_sessions(20),
             "limits": {"min_amps": cfg.min_amps, "max_amps": cfg.max_amps},
+            "failsafe": {"lease_minutes": cfg.limit_lease_minutes, "health": cs.health},
             "server_time": utcnow(),
         })
 
@@ -224,6 +278,7 @@ def build_web_app(cs: CentralSystem) -> web.Application:
     r.add_post("/api/chargers/{cid}/reset", command(lambda cp, b: cp.reset(bool(b.get("hard", False)))))
     r.add_post("/api/chargers/{cid}/trigger",
                command(lambda cp, b: cp.trigger(str(b["message"]), b.get("connector_id"))))
+    r.add_post("/api/chargers/{cid}/safety-check", command(lambda cp, b: cp.check_safety()))
     r.add_get("/api/chargers/{cid}/config", command(lambda cp, b: cp.get_configuration()))
     r.add_post("/api/chargers/{cid}/config",
                command(lambda cp, b: cp.change_configuration(str(b["key"]), str(b["value"]))))
@@ -248,6 +303,22 @@ async def main() -> None:
     await web.TCPSite(runner, cfg.web_host, cfg.web_port).start()
     log.info("OCPP endpoint: ws://<this-host>:%d/<charger-id>", cfg.ocpp_port)
     log.info("Web UI:        http://<this-host>:%d/", cfg.web_port)
+    if cfg.limit_lease_minutes > 0:
+        log.info("Failsafe: limits expire on the charger %d min after this server stops renewing them",
+                 cfg.limit_lease_minutes)
+    else:
+        log.warning("LIMIT_LEASE_MINUTES=0: a limit or pause stays on the charger if the Pi dies")
+
+    spawn(cs.health_loop())
+    sd_notify("READY=1")
+
+    async def watchdog_loop():
+        # systemd restarts us if these stop (e.g. the event loop hangs).
+        while True:
+            sd_notify("WATCHDOG=1")
+            await asyncio.sleep(10)
+    if os.environ.get("WATCHDOG_USEC"):
+        spawn(watchdog_loop())
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()

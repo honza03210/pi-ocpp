@@ -4,7 +4,11 @@
     python sim_charger.py ws://raspberrypi.local:9000/SIM1 --password secret
 
 It behaves like a 3-phase 11 kW wallbox with a car plugged in: it accepts remote
-start/stop, follows the current limit you set, and reports meter values every 5 s.
+start/stop, follows the current limit you set (including its validTo expiry), and
+reports meter values every 5 s. Like a real charger it keeps charging when the
+server goes away, and reconnects when it comes back. Stop the server while a
+limit or pause is active to watch the failsafe: once the limit's validTo passes,
+the simulator goes back to full power.
 """
 from __future__ import annotations
 
@@ -45,14 +49,17 @@ def pick(d, *keys, default=None):
     return default
 
 
-class SimCharger(ChargePoint):
-    def __init__(self, *a, **kw):
-        super().__init__(*a, **kw)
+class Wallbox:
+    """The physical charger. Survives connection drops; `cp` is set while connected."""
+
+    def __init__(self):
+        self.cp: SimCharger | None = None
         self.status = "Available"
         self.available = True
         self.tx_id = None
         self.energy_wh = float(random.randint(100_000, 900_000))
         self.limit_a = HARDWARE_MAX_A
+        self.limit_valid_to: datetime | None = None
         self.config = {  # key -> [value, readonly]
             "HeartbeatInterval": ["60", False],
             "MeterValueSampleInterval": [str(SAMPLE_S), False],
@@ -60,9 +67,48 @@ class SimCharger(ChargePoint):
             "LocalAuthorizeOffline": ["true", False],
             "AllowOfflineTxForUnknownId": ["false", False],
             "AuthorizeRemoteTxRequests": ["false", False],
+            "FreeVendActive": ["true", False],   # vendor-specific, like many real chargers
             "ChargeProfileMaxStackLevel": ["10", True],
             "NumberOfConnectors": ["1", True],
         }
+
+    def amps(self) -> float:
+        return min(self.limit_a, CAR_MAX_A) if self.status == "Charging" else 0.0
+
+    async def set_status(self, status):
+        self.status = status
+        if self.cp:
+            await self.cp.send_status()
+
+    async def update_charging_state(self):
+        if self.tx_id is None:
+            return
+        new = "Charging" if self.limit_a > 0 else "SuspendedEVSE"
+        if new != self.status:
+            await self.set_status(new)
+
+    async def physics(self):
+        while True:
+            await asyncio.sleep(SAMPLE_S)
+            if self.limit_valid_to and datetime.now(timezone.utc) >= self.limit_valid_to:
+                logging.info("limit of %s A expired (validTo passed) -> back to %s A",
+                             self.limit_a, HARDWARE_MAX_A)
+                self.limit_a, self.limit_valid_to = HARDWARE_MAX_A, None
+                await self.update_charging_state()
+            self.energy_wh += self.amps() * VOLTS * 3 * SAMPLE_S / 3600
+            if self.cp and self.tx_id is not None:
+                try:
+                    await self.cp.send_meter()
+                except Exception as e:
+                    logging.info("could not send meter values: %s", e)
+            if self.cp is None:
+                logging.info("offline: %s, %.1f A, meter %.0f Wh", self.status, self.amps(), self.energy_wh)
+
+
+class SimCharger(ChargePoint):
+    def __init__(self, cid, ws, box: Wallbox):
+        super().__init__(cid, ws)
+        self.box = box
 
     # -- outgoing --------------------------------------------------------
     async def boot(self):
@@ -73,107 +119,93 @@ class SimCharger(ChargePoint):
         await self.send_status()
 
     async def send_status(self):
-        await self.call(call.StatusNotification(connector_id=1, error_code="NoError", status=self.status))
-
-    def amps(self) -> float:
-        return min(self.limit_a, CAR_MAX_A) if self.status == "Charging" else 0.0
+        await self.call(call.StatusNotification(connector_id=1, error_code="NoError", status=self.box.status))
 
     async def send_meter(self):
-        a = self.amps()
+        b = self.box
+        a = b.amps()
         power = a * VOLTS * 3
         values = [
-            {"value": str(round(self.energy_wh)), "measurand": "Energy.Active.Import.Register", "unit": "Wh"},
+            {"value": str(round(b.energy_wh)), "measurand": "Energy.Active.Import.Register", "unit": "Wh"},
             {"value": f"{power:.0f}", "measurand": "Power.Active.Import", "unit": "W"},
             *[{"value": f"{a:.1f}", "measurand": "Current.Import", "unit": "A", "phase": p}
               for p in ("L1", "L2", "L3")],
         ]
         await self.call(call.MeterValues(
-            connector_id=1, transaction_id=self.tx_id,
+            connector_id=1, transaction_id=b.tx_id,
             meter_value=[{"timestamp": now(), "sampledValue": values}]))
 
-    async def run(self):
-        await self.boot()
-        ticks = 0
+    async def heartbeats(self):
         while True:
-            await asyncio.sleep(SAMPLE_S)
-            ticks += 1
-            self.energy_wh += self.amps() * VOLTS * 3 * SAMPLE_S / 3600
-            if self.tx_id is not None:
-                await self.send_meter()
-            if ticks % 12 == 0:
-                await self.call(call.Heartbeat())
+            await asyncio.sleep(60)
+            await self.call(call.Heartbeat())
 
     async def start_tx(self, id_tag):
-        self.status = "Preparing"
-        await self.send_status()
+        b = self.box
+        await b.set_status("Preparing")
         res = await self.call(call.StartTransaction(
-            connector_id=1, id_tag=id_tag, meter_start=round(self.energy_wh), timestamp=now()))
-        self.tx_id = res.transaction_id
-        self.status = "Charging" if self.limit_a > 0 else "SuspendedEVSE"
-        await self.send_status()
+            connector_id=1, id_tag=id_tag, meter_start=round(b.energy_wh), timestamp=now()))
+        b.tx_id = res.transaction_id
+        await b.set_status("Charging" if b.limit_a > 0 else "SuspendedEVSE")
 
     async def stop_tx(self, reason):
+        b = self.box
         await asyncio.sleep(0.3)
-        tx, self.tx_id = self.tx_id, None
-        self.status = "Finishing"
+        tx, b.tx_id = b.tx_id, None
+        b.status = "Finishing"
         await self.call(call.StopTransaction(
-            meter_stop=round(self.energy_wh), timestamp=now(), transaction_id=tx, reason=reason))
+            meter_stop=round(b.energy_wh), timestamp=now(), transaction_id=tx, reason=reason))
         await self.send_status()
-        self.status = "Available" if self.available else "Unavailable"
-        await self.send_status()
-
-    async def update_charging_state(self):
-        if self.tx_id is None:
-            return
-        new = "Charging" if self.limit_a > 0 else "SuspendedEVSE"
-        if new != self.status:
-            self.status = new
-            await self.send_status()
+        await b.set_status("Available" if b.available else "Unavailable")
 
     # -- incoming --------------------------------------------------------
     @on("RemoteStartTransaction")
     async def on_remote_start(self, id_tag, **kw):
-        ok = self.available and self.tx_id is None
+        ok = self.box.available and self.box.tx_id is None
         if ok:
             spawn(self.start_tx(id_tag))
         return call_result.RemoteStartTransaction(status="Accepted" if ok else "Rejected")
 
     @on("RemoteStopTransaction")
     async def on_remote_stop(self, transaction_id):
-        ok = transaction_id == self.tx_id
+        ok = transaction_id == self.box.tx_id
         if ok:
             spawn(self.stop_tx("Remote"))
         return call_result.RemoteStopTransaction(status="Accepted" if ok else "Rejected")
 
     @on("SetChargingProfile")
     async def on_set_profile(self, connector_id, cs_charging_profiles):
+        b = self.box
         sched = pick(cs_charging_profiles, "charging_schedule", "chargingSchedule", default={})
         periods = pick(sched, "charging_schedule_period", "chargingSchedulePeriod", default=[])
-        self.limit_a = min(float(periods[0]["limit"]), HARDWARE_MAX_A)
-        logging.info("limit set to %s A", self.limit_a)
-        spawn(self.update_charging_state())
+        valid_to = pick(cs_charging_profiles, "valid_to", "validTo")
+        b.limit_a = min(float(periods[0]["limit"]), HARDWARE_MAX_A)
+        b.limit_valid_to = datetime.fromisoformat(valid_to.replace("Z", "+00:00")) if valid_to else None
+        logging.info("limit set to %s A (valid to %s)", b.limit_a, valid_to or "forever")
+        spawn(b.update_charging_state())
         return call_result.SetChargingProfile(status="Accepted")
 
     @on("ClearChargingProfile")
     async def on_clear_profile(self, **kw):
-        self.limit_a = HARDWARE_MAX_A
-        spawn(self.update_charging_state())
+        self.box.limit_a, self.box.limit_valid_to = HARDWARE_MAX_A, None
+        spawn(self.box.update_charging_state())
         return call_result.ClearChargingProfile(status="Accepted")
 
     @on("ChangeAvailability")
     async def on_change_availability(self, connector_id, type):
-        self.available = type == "Operative"
-        if self.tx_id is None:
-            self.status = "Available" if self.available else "Unavailable"
-            spawn(self.send_status())
+        b = self.box
+        b.available = type == "Operative"
+        if b.tx_id is None:
+            spawn(b.set_status("Available" if b.available else "Unavailable"))
             return call_result.ChangeAvailability(status="Accepted")
         return call_result.ChangeAvailability(status="Scheduled")
 
     @on("Reset")
     async def on_reset(self, type):
         async def reboot():
-            if self.tx_id is not None:
+            if self.box.tx_id is not None:
                 await self.stop_tx("SoftReset" if type == "Soft" else "HardReset")
+            self.box.limit_a, self.box.limit_valid_to = HARDWARE_MAX_A, None
             await asyncio.sleep(1)
             await self.boot()
         spawn(reboot())
@@ -195,19 +227,20 @@ class SimCharger(ChargePoint):
 
     @on("GetConfiguration")
     async def on_get_configuration(self, key=None):
-        wanted = key or list(self.config)
-        known = [{"key": k, "readonly": self.config[k][1], "value": self.config[k][0]}
-                 for k in wanted if k in self.config]
-        unknown = [k for k in wanted if k not in self.config]
+        cfg = self.box.config
+        wanted = key or list(cfg)
+        known = [{"key": k, "readonly": cfg[k][1], "value": cfg[k][0]} for k in wanted if k in cfg]
+        unknown = [k for k in wanted if k not in cfg]
         return call_result.GetConfiguration(configuration_key=known, unknown_key=unknown or None)
 
     @on("ChangeConfiguration")
     async def on_change_configuration(self, key, value):
-        if key not in self.config:
+        cfg = self.box.config
+        if key not in cfg:
             return call_result.ChangeConfiguration(status="NotSupported")
-        if self.config[key][1]:
+        if cfg[key][1]:
             return call_result.ChangeConfiguration(status="Rejected")
-        self.config[key][0] = value
+        cfg[key][0] = value
         return call_result.ChangeConfiguration(status="Accepted")
 
 
@@ -220,9 +253,29 @@ async def main():
     headers = {}
     if args.password:
         headers["Authorization"] = "Basic " + base64.b64encode(f"{cid}:{args.password}".encode()).decode()
-    async with connect(args.url, subprotocols=["ocpp1.6"], additional_headers=headers) as ws:
-        cp = SimCharger(cid, ws)
-        await asyncio.gather(cp.start(), cp.run())
+
+    box = Wallbox()
+    spawn(box.physics())
+    first = True
+    while True:
+        try:
+            async with connect(args.url, subprotocols=["ocpp1.6"], additional_headers=headers) as ws:
+                cp = SimCharger(cid, ws, box)
+                box.cp = cp
+                logging.info("connected to %s", args.url)
+                runner = asyncio.create_task(cp.start())
+                spawn(cp.boot() if first else cp.send_status())
+                first = False
+                hb = asyncio.create_task(cp.heartbeats())
+                try:
+                    await runner
+                finally:
+                    hb.cancel()
+        except (OSError, Exception) as e:
+            if box.cp is not None:
+                logging.info("lost connection to server (%s); charging on by myself", type(e).__name__)
+        box.cp = None
+        await asyncio.sleep(5)
 
 
 if __name__ == "__main__":

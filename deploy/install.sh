@@ -40,6 +40,16 @@ if [ ! -f /etc/ocpp-server.env ]; then
   echo
 fi
 
+echo "==> Enabling the hardware watchdog (reboots the Pi if it freezes)"
+install -d /etc/systemd/system.conf.d
+cat > /etc/systemd/system.conf.d/10-watchdog.conf <<'EOF'
+[Manager]
+# The Pi's watchdog chip reboots the board if systemd stops petting it (max ~15 s).
+RuntimeWatchdogSec=14s
+RebootWatchdogSec=2min
+EOF
+systemctl daemon-reexec
+
 echo "==> Installing systemd service"
 install -m 644 "$SRC/deploy/ocpp-server.service" /etc/systemd/system/ocpp-server.service
 systemctl daemon-reload

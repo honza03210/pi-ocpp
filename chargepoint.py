@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import deque
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from ocpp.exceptions import OCPPError
 from ocpp.routing import on
@@ -16,6 +16,18 @@ log = logging.getLogger("ocpp-server")
 PROFILE_ID = 1  # id of the one charging profile this server manages
 TRIGGERABLE = {"BootNotification", "Heartbeat", "MeterValues", "StatusNotification",
                "DiagnosticsStatusNotification", "FirmwareStatusNotification"}
+
+TRUE = {"true", "1", "yes", "on", "enabled"}
+FALSE = {"false", "0", "no", "off", "disabled"}
+# Vendor config keys that tell whether the charger starts charging on plug-in by
+# itself (no RFID card, no server). (substring of the lower-cased key, the value
+# that means "starts by itself"). Not standard OCPP, so this is a best guess.
+AUTOSTART_KEYS = [
+    ("freevend", True), ("free_vend", True), ("freecharg", True), ("autostart", True),
+    ("plugandcharge", True), ("plug_and_charge", True),
+    ("authorizationrequired", False), ("authorisationrequired", False),
+    ("authrequired", False), ("requireauth", False),
+]
 
 _background: set[asyncio.Task] = set()
 
@@ -64,6 +76,9 @@ class Charger(_ChargePoint):
         self.events: deque = deque(maxlen=200)    # raw OCPP traffic, for the log view
         saved = store.get_setting(self._limit_key)
         self.limit_a = _clean_amps(saved) if saved is not None else None
+        self.limit_expires: str | None = None     # when the charger drops the limit on its own
+        self._profile_connector = 0               # connector id the charger accepted profiles on
+        self.safety: dict | None = None           # result of check_safety()
         for row in store.open_sessions(charger_id):
             self.transactions[row["connector_id"]] = {
                 "transaction_id": row["id"], "id_tag": row["id_tag"],
@@ -115,12 +130,83 @@ class Charger(_ChargePoint):
                 log.warning("%s: could not re-apply limit after boot: %s", self.id, e)
 
     async def on_connected(self):
-        """Called right after the WebSocket opens: ask for fresh status."""
+        """Called right after the WebSocket opens: fresh status, safety check, lease loop."""
         await asyncio.sleep(3)
         try:
             await self.trigger("StatusNotification")
         except CommandError as e:
             log.info("%s: StatusNotification trigger not accepted: %s", self.id, e)
+        await self.check_safety()
+        await self.lease_loop()
+
+    async def lease_loop(self):
+        """Keep renewing the current limit while we're connected.
+
+        Every limit is sent with a validTo a few minutes/hours ahead (the lease).
+        If this server or the Pi dies, nobody renews it, the profile expires on
+        the charger and it goes back to full power: the car still gets charged.
+        """
+        lease = self.cfg.limit_lease_minutes
+        if lease <= 0:
+            return
+        every = max(60.0, lease * 60 / 4)
+        while self.online:
+            if self.limit_a is not None:
+                try:
+                    await self.set_limit(self.limit_a)
+                    log.debug("%s: renewed %s A limit until %s", self.id, self.limit_a, self.limit_expires)
+                except (CommandError, ValueError) as e:
+                    log.warning("%s: could not renew limit lease: %s", self.id, e)
+            await asyncio.sleep(every)
+
+    async def check_safety(self) -> dict:
+        """Read the charger's configuration and judge whether it will charge without us."""
+        result = {"checked": utcnow(), "error": None, "autostart": "unknown",
+                  "autostart_key": None, "offline_rfid": None, "fixes": []}
+        try:
+            keys = {k["key"]: k for k in (await self.get_configuration())["keys"] if k["key"]}
+        except CommandError as e:
+            result["error"] = str(e)
+            self.safety = result
+            return result
+
+        autostart_fix = None
+        for key, k in sorted(keys.items()):
+            name = key.lower().replace("-", "")
+            val = str(k["value"] or "").strip().lower()
+            if val not in TRUE | FALSE:
+                continue
+            good = next((g for needle, g in AUTOSTART_KEYS if needle in name), None)
+            if good is None:
+                continue
+            if (val in TRUE) == good:
+                result.update(autostart="yes", autostart_key=f"{key} = {k['value']}")
+                autostart_fix = None
+                break
+            if result["autostart"] == "unknown":
+                result.update(autostart="no", autostart_key=f"{key} = {k['value']}")
+                if not k["readonly"]:
+                    autostart_fix = {"key": key, "value": "true" if good else "false",
+                                     "label": "Start charging on plug-in"}
+        if autostart_fix:
+            result["fixes"].append(autostart_fix)
+
+        offline_unknown = keys.get("AllowOfflineTxForUnknownId")
+        local_offline = keys.get("LocalAuthorizeOffline")
+        if offline_unknown is not None or local_offline is not None:
+            result["offline_rfid"] = any(
+                k is not None and str(k["value"]).lower() in TRUE for k in (offline_unknown, local_offline))
+            # Only worth loosening card checks if the charger doesn't start by itself anyway.
+            if (result["autostart"] != "yes" and offline_unknown is not None
+                    and not offline_unknown["readonly"]
+                    and str(offline_unknown["value"]).lower() not in TRUE):
+                result["fixes"].append({"key": "AllowOfflineTxForUnknownId", "value": "true",
+                                        "label": "Accept any RFID card while offline"})
+        self.safety = result
+        if result["autostart"] != "yes":
+            log.warning("%s: could not confirm the charger starts charging by itself (%s)",
+                        self.id, result["autostart_key"] or "no autostart/free-vend key found")
+        return result
 
     @on("Heartbeat")
     async def on_heartbeat(self, **kw):
@@ -274,17 +360,24 @@ class Charger(_ChargePoint):
                 "chargingSchedulePeriod": [{"startPeriod": 0, "limit": amps}],
             },
         }
+        if self.cfg.limit_lease_minutes > 0:
+            # Fail-open: the charger drops this limit by itself unless we renew it.
+            valid_to = datetime.now(timezone.utc) + timedelta(minutes=self.cfg.limit_lease_minutes)
+            profile["validTo"] = valid_to.isoformat(timespec="seconds")
         status = None
         # Connector 0 = applies to every connector; some chargers only accept 1.
-        for connector_id in (0, 1):
+        order = (self._profile_connector,) + tuple(c for c in (0, 1) if c != self._profile_connector)
+        for connector_id in order:
             res = await self._request(call.SetChargingProfile(
                 connector_id=connector_id, cs_charging_profiles=profile))
             status = getattr(res.status, "value", res.status)
             if status == "Accepted":
+                self._profile_connector = connector_id
                 break
         if status != "Accepted":
             raise CommandError(f"charger answered {status}")
         self.limit_a = amps
+        self.limit_expires = profile.get("validTo")
         self.store.set_setting(self._limit_key, str(amps))
         return status
 
@@ -292,6 +385,7 @@ class Charger(_ChargePoint):
         res = await self._request(call.ClearChargingProfile(id=PROFILE_ID))
         status = self._expect(res, ok=("Accepted", "Unknown"))  # Unknown = nothing to clear
         self.limit_a = None
+        self.limit_expires = None
         self.store.delete_setting(self._limit_key)
         return status
 
@@ -347,5 +441,7 @@ class Charger(_ChargePoint):
             "info": self.info,
             "charger_status": self.connectors.get(0, {}).get("status"),
             "limit_a": self.limit_a,
+            "limit_expires": self.limit_expires,
+            "safety": self.safety,
             "connectors": connectors,
         }
