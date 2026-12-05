@@ -204,6 +204,27 @@ Example: `curl -u admin:PASSWORD -H 'Content-Type: application/json' -d '{"amps"
 
 This lets you script things like solar-surplus charging from cron or Home Assistant.
 
+## Dependencies
+
+`requirements.in` lists the direct dependencies and the version ranges the code
+supports. `requirements.txt` is the lock file generated from it: every package,
+including indirect ones, pinned to an exact version with its hashes. The install
+script, CI and the setup above all install from it, so every machine gets the
+tested versions, and pip refuses any download whose hash doesn't match.
+
+To change a dependency, edit `requirements.in`. Then regenerate the lock file with
+[uv](https://docs.astral.sh/uv/), run the tests, and commit both files:
+
+```bash
+uv pip compile requirements.in --universal --python-version 3.11 --generate-hashes -o requirements.txt
+```
+
+To update everything to the newest versions within the ranges, add `--upgrade`. CI
+checks that the lock file matches `requirements.in`.
+
+On 32-bit Raspberry Pi OS, `propcache` has no prebuilt wheel. pip builds it from
+source, and it falls back to pure Python when there's no C compiler.
+
 ## Tests
 
 The tests run the real server against the simulated charger:

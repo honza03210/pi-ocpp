@@ -1,0 +1,5 @@
+# Direct dependencies, with the version ranges the code supports.
+# Edit this file, then regenerate the lock file requirements.txt (see README, "Dependencies").
+ocpp>=2,<3
+websockets>=13,<18
+aiohttp>=3.9,<4
