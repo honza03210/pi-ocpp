@@ -38,6 +38,15 @@ STATIC = Path(__file__).parent / "static"
 MAX_CHARGERS = 10        # without ALLOWED_CHARGERS: most charger ids we keep track of
 TAKEOVER_PING_S = 5.0    # how long a connected charger gets to prove it's still there
 EX_CONFIG = 78           # exit code for a bad setting (systemd won't restart-loop on it)
+MIN_SAVED_PASSWORD = 12  # a saved UI password shorter than this is replaced
+# Sent with every web response. Other sites may not show the UI in a frame: the
+# browser remembers the login, so a hidden frame could trick you into clicking.
+SECURITY_HEADERS = {
+    "X-Frame-Options": "DENY",
+    "Content-Security-Policy": "frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
 
 
 def _env_set(name: str, env) -> set[str]:
@@ -160,13 +169,23 @@ def ensure_ui_password(db_path: str) -> tuple[str, Path, bool]:
     The password itself never goes into the log, which systemd keeps."""
     path = Path(db_path).resolve().parent / "ui_password"
     try:
-        return path.read_text().strip(), path, False
+        saved = path.read_text().strip()
     except FileNotFoundError:
-        pass
+        saved = ""
+    if len(saved) >= MIN_SAVED_PASSWORD:
+        return saved, path, False
+    # Missing, empty or cut short (e.g. the disk was full): never use it, an empty
+    # password would let anyone in. Write a new one to a temporary file and rename
+    # it into place, so the file is either complete or not there at all.
     password = secrets.token_urlsafe(12)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.unlink(missing_ok=True)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w") as f:
         f.write(password + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
     return password, path, True
 
 
@@ -220,6 +239,10 @@ class CentralSystem:
         self.chargers: dict[str, Charger] = {}
         self.health: dict = {"configured": bool(cfg.healthcheck_url)}
         self._started = time.monotonic()
+        # One connection at a time sets itself up per charger id: otherwise two
+        # simultaneous connections can both register, and the one registered first
+        # is overwritten without being closed (an orphan with its own lease loop).
+        self._setup_locks: dict[str, asyncio.Lock] = {}
 
     async def health_loop(self) -> None:
         """Ping an uptime monitor (e.g. healthchecks.io) so your phone gets an alert
@@ -299,6 +322,39 @@ class CentralSystem:
         except Exception:
             return False
 
+    async def _register(self, cid: str, connection) -> tuple[Charger | None, Charger | None]:
+        """Set up a new connection for `cid` and make it the registered one.
+        Returns (None, None) if it was refused. Caller holds the id's setup lock."""
+        addr = connection.remote_address
+        old = self.chargers.get(cid)
+        if old is not None and old.online and _host(old._connection.remote_address) != _host(addr):
+            # Someone else claims to be a charger that is connected. A charger
+            # replacing its own dead socket would come from the same address, or
+            # its old socket wouldn't answer a ping any more.
+            if await self._still_alive(old):
+                log.warning("rejected a second connection as %r from %s: the charger is "
+                            "connected and responding from %s", cid, addr, old._connection.remote_address)
+                old._log("--", f"refused a second connection as this charger from {addr}")
+                await connection.close(1008, "charger id already connected")
+                return None, None
+            log.warning("%s: now connecting from %s; the old connection from %s is dead",
+                        cid, addr, old._connection.remote_address)
+
+        cp = Charger(cid, connection, self.cfg, self.store)
+        await cp.load()
+        if old is not None:
+            # Charger reconnected: carry over what we knew, drop the stale socket.
+            cp.info, cp.meter, cp.connectors = old.info, old.meter, old.connectors
+            cp.num_connectors, cp.safety = old.num_connectors, old.safety
+            # The profile on the charger is the one the old connection sent.
+            cp.limit_a, cp.limit_expires, cp.lease_error = old.limit_a, old.limit_expires, old.lease_error
+            cp.events.extend(old.events)
+            if old.online:
+                old.online = False
+                spawn(old._connection.close())
+        self.chargers[cid] = cp
+        return cp, old
+
     async def handle_charger(self, connection):
         cid = charger_id_from_path(connection.request.path)
         addr = connection.remote_address
@@ -318,33 +374,10 @@ class CentralSystem:
         if connection.subprotocol != "ocpp1.6":
             log.warning("%s did not negotiate ocpp1.6; continuing anyway", cid)
 
-        old = self.chargers.get(cid)
-        if old is not None and old.online and _host(old._connection.remote_address) != _host(addr):
-            # Someone else claims to be a charger that is connected. A charger
-            # replacing its own dead socket would come from the same address, or
-            # its old socket wouldn't answer a ping any more.
-            if await self._still_alive(old):
-                log.warning("rejected a second connection as %r from %s: the charger is "
-                            "connected and responding from %s", cid, addr, old._connection.remote_address)
-                old._log("--", f"refused a second connection as this charger from {addr}")
-                await connection.close(1008, "charger id already connected")
-                return
-            log.warning("%s: now connecting from %s; the old connection from %s is dead",
-                        cid, addr, old._connection.remote_address)
-
-        cp = Charger(cid, connection, self.cfg, self.store)
-        await cp.load()
-        if old is not None:
-            # Charger reconnected: carry over what we knew, drop the stale socket.
-            cp.info, cp.meter, cp.connectors = old.info, old.meter, old.connectors
-            cp.num_connectors, cp.safety = old.num_connectors, old.safety
-            # The profile on the charger is the one the old connection sent.
-            cp.limit_a, cp.limit_expires, cp.lease_error = old.limit_a, old.limit_expires, old.lease_error
-            cp.events.extend(old.events)
-            if old.online:
-                old.online = False
-                spawn(old._connection.close())
-        self.chargers[cid] = cp
+        async with self._setup_locks.setdefault(cid, asyncio.Lock()):
+            cp, old = await self._register(cid, connection)
+        if cp is None:
+            return
         log.info("charger %s connected from %s", cid, addr)
         spawn(cp.on_connected())
         try:
@@ -362,6 +395,16 @@ class CentralSystem:
 
 def build_web_app(cs: CentralSystem) -> web.Application:
     cfg = cs.cfg
+
+    @web.middleware
+    async def security_headers(request, handler):
+        try:
+            response = await handler(request)
+        except web.HTTPException as e:   # 404 and the like
+            e.headers.update(SECURITY_HEADERS)
+            raise
+        response.headers.update(SECURITY_HEADERS)
+        return response
 
     @web.middleware
     async def auth(request, handler):
@@ -417,27 +460,51 @@ def build_web_app(cs: CentralSystem) -> web.Application:
             return web.json_response({"ok": True, "result": result})
         return handler
 
-    def conn(body) -> int:
-        return int(body.get("connector_id", 1))
+    # API values are checked for type: bool("false") is True, int("1") hides a typo.
+    def flag(body, name, default=None) -> bool:
+        value = body.get(name, default) if default is not None else body[name]
+        if not isinstance(value, bool):
+            raise ValueError(f"{name} must be true or false")
+        return value
 
-    app = web.Application(middlewares=[auth])
+    def connector(body, default=1, lowest=1) -> int | None:
+        value = body.get("connector_id", default)
+        if value is None and default is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, int) or value < lowest:
+            raise ValueError(f"connector_id must be a whole number from {lowest}")
+        return value
+
+    def number(body, name) -> float:
+        value = body[name]
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"{name} must be a number")
+        return value
+
+    def text(body, name) -> str:
+        value = body[name]
+        if not isinstance(value, str):
+            raise ValueError(f"{name} must be a string")
+        return value
+
+    app = web.Application(middlewares=[security_headers, auth])
     r = app.router
     r.add_get("/", index)
     r.add_get("/api/state", state)
     r.add_get("/api/chargers/{cid}/log", charger_log)
-    r.add_post("/api/chargers/{cid}/start", command(lambda cp, b: cp.remote_start(conn(b))))
-    r.add_post("/api/chargers/{cid}/stop", command(lambda cp, b: cp.remote_stop(conn(b))))
-    r.add_post("/api/chargers/{cid}/limit", command(lambda cp, b: cp.set_limit(b["amps"])))
+    r.add_post("/api/chargers/{cid}/start", command(lambda cp, b: cp.remote_start(connector(b))))
+    r.add_post("/api/chargers/{cid}/stop", command(lambda cp, b: cp.remote_stop(connector(b))))
+    r.add_post("/api/chargers/{cid}/limit", command(lambda cp, b: cp.set_limit(number(b, "amps"))))
     r.add_post("/api/chargers/{cid}/clear-limit", command(lambda cp, b: cp.clear_limit()))
     r.add_post("/api/chargers/{cid}/availability",
-               command(lambda cp, b: cp.set_availability(bool(b["operative"]))))
-    r.add_post("/api/chargers/{cid}/reset", command(lambda cp, b: cp.reset(bool(b.get("hard", False)))))
+               command(lambda cp, b: cp.set_availability(flag(b, "operative"))))
+    r.add_post("/api/chargers/{cid}/reset", command(lambda cp, b: cp.reset(flag(b, "hard", False))))
     r.add_post("/api/chargers/{cid}/trigger",
-               command(lambda cp, b: cp.trigger(str(b["message"]), b.get("connector_id"))))
+               command(lambda cp, b: cp.trigger(text(b, "message"), connector(b, default=None, lowest=0))))
     r.add_post("/api/chargers/{cid}/safety-check", command(lambda cp, b: cp.check_safety()))
     r.add_get("/api/chargers/{cid}/config", command(lambda cp, b: cp.get_configuration()))
     r.add_post("/api/chargers/{cid}/config",
-               command(lambda cp, b: cp.change_configuration(str(b["key"]), str(b["value"]))))
+               command(lambda cp, b: cp.change_configuration(text(b, "key"), text(b, "value"))))
     return app
 
 

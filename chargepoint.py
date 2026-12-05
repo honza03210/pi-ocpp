@@ -29,6 +29,8 @@ NO_POWER = {"Available", "Preparing", "SuspendedEV", "SuspendedEVSE", "Finishing
             "Unavailable", "Faulted"}
 # Meter samples older than this are history (e.g. replayed after an outage), not live values.
 LIVE_MAX_AGE = timedelta(minutes=10)
+# A sample dated further ahead than this can't be right: its timestamp is ignored.
+FUTURE_TOLERANCE = timedelta(minutes=5)
 
 # A charger clock further off than this makes lease expiry times unreliable.
 CLOCK_SKEW_LIMIT_S = 120
@@ -595,7 +597,7 @@ class Charger(_ChargePoint):
         only updates the energy register, not the live power and current."""
         m = self.meter.setdefault(connector_id, {})
         far_past = datetime.min.replace(tzinfo=timezone.utc)
-        samples = [(parse_ts(pick(mv, "timestamp")), mv) for mv in meter_value or []]
+        samples = [(self._our_time(pick(mv, "timestamp")), mv) for mv in meter_value or []]
         for ts, mv in sorted(samples, key=lambda s: s[0] or far_past):
             shown = parse_ts(m.get("updated"))
             if ts is not None and shown is not None and ts < shown:
@@ -606,6 +608,19 @@ class Charger(_ChargePoint):
             m["updated"] = (ts or datetime.now(timezone.utc)).isoformat(timespec="seconds")
             if got_energy:
                 m["energy_ts"] = m["updated"]   # when the register was read (session energy)
+
+    def _our_time(self, value) -> datetime | None:
+        """A charger timestamp converted to our clock, using the measured offset of
+        its clock. None (= "now") if missing, unreadable, or in the future: a single
+        future-dated sample would otherwise make every later one look older."""
+        ts = parse_ts(value)
+        if ts is None:
+            return None
+        if self.clock_skew is not None:
+            ts -= timedelta(seconds=self.clock_skew)
+        if ts > datetime.now(timezone.utc) + FUTURE_TOLERANCE:
+            return None
+        return ts
 
     @staticmethod
     def _apply_sample(m: dict, sampled_values, live: bool) -> bool:
@@ -730,8 +745,11 @@ class Charger(_ChargePoint):
             profile["validTo"] = valid_to.isoformat(timespec="seconds")
         # Connector 0 = applies to every connector. Chargers that refuse that get
         # the profile on each connector instead, so none of them is left unlimited.
+        # The per-connector way always goes to the connectors known *now*: one that
+        # reported itself after the first limit must not be left out.
         each = tuple(self.connector_ids())
-        plans = [self._profile_targets] + [p for p in ((0,), each) if p != self._profile_targets]
+        first = (0,) if self._profile_targets == (0,) else each
+        plans = [first] + [p for p in ((0,), each) if p != first]
         status = None
         for targets in plans:
             for connector_id in targets:
