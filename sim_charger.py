@@ -57,6 +57,8 @@ class Wallbox:
         configuration key (6-16 A, kept until changed) and ignore charging profiles."""
         self.cp: SimCharger | None = None
         self.charge_rate = charge_rate
+        self.stopping = False            # a RemoteStopTransaction is being carried out
+        self.car_stays_plugged = False   # after a remote stop: Finishing (a real car), not Available
         self.status = "Available"
         self.available = True
         self.tx_id = None
@@ -169,11 +171,15 @@ class SimCharger(ChargePoint):
     async def stop_tx(self, reason):
         b = self.box
         await asyncio.sleep(0.3)
-        tx, b.tx_id = b.tx_id, None
+        tx, b.tx_id, b.stopping = b.tx_id, None, False
+        if tx is None:
+            return
         b.status = "Finishing"
         await self.call(call.StopTransaction(
             meter_stop=round(b.energy_wh), timestamp=b.now(), transaction_id=tx, reason=reason))
         await self.send_status()
+        if reason == "Remote" and b.car_stays_plugged:
+            return
         await b.set_status("Available" if b.available else "Unavailable")
 
     # -- incoming --------------------------------------------------------
@@ -186,8 +192,9 @@ class SimCharger(ChargePoint):
 
     @on("RemoteStopTransaction")
     async def on_remote_stop(self, transaction_id):
-        ok = transaction_id == self.box.tx_id
+        ok = transaction_id == self.box.tx_id and not self.box.stopping
         if ok:
+            self.box.stopping = True       # a second stop while this one runs is rejected
             spawn(self.stop_tx("Remote"))
         return call_result.RemoteStopTransaction(status="Accepted" if ok else "Rejected")
 

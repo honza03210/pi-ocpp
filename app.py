@@ -23,7 +23,7 @@ import sqlite3
 import sys
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http import HTTPStatus
 from pathlib import Path
 from urllib.parse import unquote, urlsplit, urlunsplit
@@ -36,6 +36,9 @@ from websockets.exceptions import ConnectionClosed
 from chargepoint import Charger, CommandError, clock_trusted, spawn, utcnow
 from store import AsyncStore, Store
 import notify as notify_mod
+import csv
+import io
+from accounts import Logins, check_name, check_password, hash_password
 import tariff as tariff_mod
 from notify import Notifier, NotifySettings
 from tariff import Tariff
@@ -48,6 +51,8 @@ TAKEOVER_PING_S = 5.0    # how long a connected charger gets to prove it's still
 # so every device shows the same. Problems that defeat the failsafe can't be dismissed.
 DISMISSIBLE = {"auth", "health", "rfid"}
 DISMISSED_KEY = "safety_dismissed"
+DISPLAY_KEY = "display"     # settings entered in the web page: battery, morning hour, car name
+UPTIME_CACHE_S = 60.0
 EX_CONFIG = 78           # exit code for a bad setting (systemd won't restart-loop on it)
 MIN_SAVED_PASSWORD = 12  # a saved UI password shorter than this is replaced
 # Sent with every web response. Other sites may not show the UI in a frame: the
@@ -277,6 +282,71 @@ def _host(address) -> str | None:
     return address[0] if isinstance(address, (tuple, list)) and address else None
 
 
+# POSTs not written to the activity log: tests that change nothing.
+UNLOGGED = {"/api/notify/test"}
+
+
+def parse_iso(ts) -> datetime | None:
+    try:
+        return datetime.fromisoformat(ts) if ts else None
+    except ValueError:
+        return None
+
+
+def session_stats(rows: list[dict], now: datetime) -> dict:
+    """Energy, cost and sessions per month (the last 24) and per day (the last 31),
+    in the Pi's local time, by when each session started."""
+    months: dict[str, dict] = {}
+    days: dict[str, dict] = {}
+    today = now.astimezone().date()
+    first_day = today - timedelta(days=30)
+    for r in rows:
+        start = parse_iso(r["start_ts"])
+        if start is None or r["energy_wh"] is None:
+            continue
+        local = start.astimezone()
+        for key, table in ((local.strftime("%Y-%m"), months),
+                           (local.date().isoformat() if local.date() >= first_day else None, days)):
+            if key is None:
+                continue
+            m = table.setdefault(key, {"sessions": 0, "wh": 0.0, "wh_low": 0.0, "wh_high": 0.0, "cost": 0.0,
+                                       "currency": None, "priced": 0})
+            m["sessions"] += 1
+            m["wh"] += r["energy_wh"]
+            m["wh_low"] += r["energy_low_wh"] or 0
+            m["wh_high"] += r["energy_high_wh"] or 0
+            if r["cost"] is not None:
+                m["cost"] += r["cost"]
+                m["priced"] += 1
+                m["currency"] = m["currency"] or r["currency"]
+    month_list = [{"month": k, **v} for k, v in sorted(months.items())][-24:]
+    day_list = [{"day": (first_day + timedelta(days=i)).isoformat(),
+                 **days.get((first_day + timedelta(days=i)).isoformat(), {"sessions": 0, "wh": 0.0})}
+                for i in range(31)]
+    return {"months": month_list, "days": day_list}
+
+
+def uptime_summary(events: list[tuple[str, str]], since: datetime, now: datetime) -> dict | None:
+    """Share of time online and the number of drops between since and now, from
+    (ts, "up"/"down") events; the first one may be from before `since`."""
+    if not events:
+        return None
+    online, last_t, up, drops = 0.0, None, False, 0
+    for ts, event in events:
+        t = max(datetime.fromisoformat(ts), since)
+        if up and last_t is not None:
+            online += (t - last_t).total_seconds()
+        if event == "down" and up and t > since:
+            drops += 1
+        up, last_t = event == "up", t
+    if up and last_t is not None:
+        online += (now - last_t).total_seconds()
+    first = max(datetime.fromisoformat(events[0][0]), since)
+    span = (now - first).total_seconds()
+    return {"online_pct": round(100 * online / span, 1) if span > 0 else 100.0, "drops": drops,
+            "since": first.isoformat(timespec="seconds")}
+
+
 class CentralSystem:
     def __init__(self, cfg: Config, store: AsyncStore):
         self.cfg = cfg
@@ -292,6 +362,85 @@ class CentralSystem:
         self._tariff_loaded = False
         self.notifier = Notifier(cfg.notify_lang)   # settings from the database (load_notify)
         self._faults: dict[tuple[str, int], str] = {}     # (charger, connector) -> fault already reported
+        self.logins = Logins()
+        self.display: dict | None = None        # see get_display
+        self._uptime: dict[str, tuple[float, dict]] = {}   # charger id -> (computed at, summary)
+
+    # -- settings entered in the web page ------------------------------------------
+    async def get_display(self) -> dict:
+        """Battery size, morning hour and car name: what was saved in the web page,
+        else BATTERY_KWH / MORNING_HOUR from the environment."""
+        if self.display is None:
+            saved = {}
+            try:
+                raw = await self.store.get_setting(DISPLAY_KEY)
+                saved = json.loads(raw) if raw else {}
+            except (sqlite3.Error, ValueError, TypeError) as e:
+                log.error("could not read the display settings: %s", e)
+            if not isinstance(saved, dict):
+                saved = {}
+            self.display = {"battery_kwh": saved.get("battery_kwh", self.cfg.battery_kwh or None),
+                            "morning_hour": saved.get("morning_hour", self.cfg.morning_hour),
+                            "car_name": saved.get("car_name") or ""}
+        return self.display
+
+    @staticmethod
+    def check_display(body) -> dict:
+        if not isinstance(body, dict):
+            raise ValueError("expected a JSON object")
+        cap, hour, name = body.get("battery_kwh"), body.get("morning_hour"), body.get("car_name") or ""
+        if cap is not None and (isinstance(cap, bool) or not isinstance(cap, (int, float)) or not 1 <= cap <= 300):
+            raise ValueError("battery_kwh must be 1-300, or empty")
+        if isinstance(hour, bool) or not isinstance(hour, int) or not 0 <= hour <= 23:
+            raise ValueError("morning_hour must be a whole hour, 0-23")
+        if not isinstance(name, str) or len(name) > 40:
+            raise ValueError("car_name must be text of at most 40 characters")
+        return {"battery_kwh": float(cap) if cap is not None else None, "morning_hour": hour, "car_name": name.strip()}
+
+    async def set_display(self, d: dict) -> None:
+        await self.store.set_setting(DISPLAY_KEY, json.dumps(d))
+        self.display = d
+
+    # -- who did what, and the charger's connection history -------------------------
+    async def record(self, user: str | None, charger_id: str | None, action: str, detail: str | None = None) -> None:
+        try:
+            await self.store.add_activity(utcnow(), user, charger_id, action, detail)
+        except sqlite3.Error as e:
+            log.error("could not record activity: %s", e)
+
+    async def connection_event(self, cid: str, event: str) -> None:
+        try:
+            await self.store.add_connection(cid, utcnow(), event)
+        except sqlite3.Error as e:
+            log.error("could not record a connection event: %s", e)
+        self._uptime.pop(cid, None)
+
+    async def uptime(self, cid: str, hours: float = 24) -> dict | None:
+        """{"online_pct", "drops", "hours"} over the last `hours`: from the
+        connection history; None when there's none yet."""
+        hit = self._uptime.get(cid)
+        if hours == 24 and hit and time.monotonic() - hit[0] < UPTIME_CACHE_S:
+            return hit[1]
+        now = datetime.now(timezone.utc)
+        since = now - timedelta(hours=hours)
+        try:
+            events = await self.store.connections(cid, since.isoformat(timespec="seconds"))
+        except sqlite3.Error as e:
+            log.error("could not read the connection history: %s", e)
+            return None
+        summary = uptime_summary(events, since, now)
+        if hours == 24:
+            self._uptime[cid] = (time.monotonic(), summary)
+        return summary
+
+    async def upkeep_loop(self) -> None:
+        """Once a day: drop old samples, connection events and activity."""
+        while True:
+            try:
+                await self.store.prune(datetime.now(timezone.utc))
+            except sqlite3.Error as e:
+                log.error("could not prune old history: %s", e)
+            await asyncio.sleep(24 * 3600)
 
     async def load_notify(self) -> None:
         try:
@@ -492,6 +641,7 @@ class CentralSystem:
         if cp is None:
             return
         log.info("charger %s connected from %s", cid, addr)
+        spawn(self.connection_event(cid, "up"))
         if old is not None and old.offline_reported:
             away = (datetime.now(timezone.utc) - old.offline_at).total_seconds()
             spawn(self.notifier.event("online", cid=cid, dur=notify_mod.duration(away)))
@@ -505,6 +655,7 @@ class CentralSystem:
             cp.offline_since = time.monotonic()
             cp.offline_at = datetime.now(timezone.utc)
             log.info("charger %s disconnected", cid)
+            spawn(self.connection_event(cid, "down"))
             if cp.identified:
                 spawn(self._watch_offline(cp))
             if not cp.identified and self.chargers.get(cid) is cp:
@@ -544,14 +695,54 @@ def build_web_app(cs: CentralSystem) -> web.Application:
         if request.method == "GET" and request.path in PUBLIC_FILES:
             return await handler(request)
         creds = parse_basic(request.headers.get("Authorization"))
-        ok = creds is not None and same(creds[0], cfg.ui_user) & same(creds[1], cfg.ui_password)
-        if not ok:
+        user = await login(creds)
+        if user is None:
             return web.Response(status=401, text="Login required\n",
                                 headers={"WWW-Authenticate": 'Basic realm="Charger control"'})
         # Cross-site forms can't send JSON without a CORS preflight, which we never allow.
         if request.method == "POST" and request.content_type != "application/json":
             return web.json_response({"ok": False, "error": "POST must be application/json"}, status=415)
-        return await handler(request)
+        request["user"] = user
+        response = await handler(request)
+        if request.method == "POST" and response.status < 400 and request.path not in UNLOGGED:
+            await log_activity(request, user)
+        return response
+
+    async def login(creds) -> str | None:
+        """The account name, or None. The one from the environment, or one made in the page."""
+        if creds is None:
+            return None
+        name, password = creds
+        if same(name, cfg.ui_user) & same(password, cfg.ui_password):
+            return cfg.ui_user
+        if not name or name == cfg.ui_user:
+            return None
+        if cs.logins.cached(name, password):
+            return name
+        try:
+            row = await cs.store.get_user(name)
+        except sqlite3.Error as e:
+            log.error("could not read the accounts: %s", e)
+            return None
+        if not cs.logins.matches(row, password):
+            return None
+        cs.logins.remember(name, password)
+        return name
+
+    async def log_activity(request, user: str) -> None:
+        """Who changed what: the API path and what was sent (no passwords)."""
+        try:
+            body = await request.json()      # read by the handler already: aiohttp keeps it
+        except ValueError:
+            body = {}
+        if isinstance(body, dict):
+            body = {k: ("…" if "password" in k else v) for k, v in body.items()}
+        detail = json.dumps(body, ensure_ascii=False)[:300] if body else None
+        cid = request.match_info.get("cid")
+        action = request.path.removeprefix("/api/")
+        if cid:
+            action = action.removeprefix(f"chargers/{cid}/")
+        await cs.record(user, cid, action, detail)
 
     async def index(request):
         return web.FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
@@ -593,7 +784,9 @@ def build_web_app(cs: CentralSystem) -> web.Application:
             "chargers": [c.to_dict() for c in sorted(cs.chargers.values(), key=lambda c: c.id)],
             "sessions": sessions,
             "limits": {"min_amps": cfg.min_amps, "max_amps": cfg.max_amps},
-            "display": {"morning_hour": cfg.morning_hour, "battery_kwh": cfg.battery_kwh or None},
+            "display": await cs.get_display(),
+            "me": request.get("user"),
+            "uptime": {c: await cs.uptime(c) for c in sorted(cs.chargers)},
             "failsafe": {"lease_minutes": cfg.limit_lease_minutes, "health": cs.health,
                          "charger_auth": bool(cfg.charger_password),
                          "dismissed": await dismissed(),
@@ -722,6 +915,141 @@ def build_web_app(cs: CentralSystem) -> web.Application:
             raise ValueError(f"{name} must be a string")
         return value
 
+    def ok(result=None):
+        return web.json_response({"ok": True, "result": result})
+
+    def bad(message, status=400):
+        return web.json_response({"ok": False, "error": message}, status=status)
+
+    async def body_of(request) -> dict:
+        try:
+            body = await request.json()
+        except ValueError:
+            raise ValueError("invalid JSON")
+        if not isinstance(body, dict):
+            raise ValueError("expected a JSON object")
+        return body
+
+    # -- settings shown in the page ----------------------------------------------
+    async def save_display(request):
+        try:
+            d = cs.check_display(await body_of(request))
+        except ValueError as e:
+            return bad(f"bad request: {e}")
+        try:
+            await cs.set_display(d)
+        except sqlite3.Error as e:
+            return bad(f"could not save: {e}", 500)
+        return ok(d)
+
+    # -- accounts ----------------------------------------------------------------------
+    async def accounts(request):
+        try:
+            users = await cs.store.users()
+        except sqlite3.Error as e:
+            return bad(f"could not read the accounts: {e}", 500)
+        return ok({"me": request["user"], "main": cfg.ui_user, "accounts": users})
+
+    async def save_account(request):
+        """Make an account, or give one a new password."""
+        try:
+            body = await body_of(request)
+            name, password = check_name(body.get("name")), check_password(body.get("password"))
+        except ValueError as e:
+            return bad(f"bad request: {e}")
+        if name == cfg.ui_user:
+            return bad("bad request: that is the main account; change its password in /etc/ocpp-server.env")
+        salt, digest, rounds = hash_password(password)
+        try:
+            await cs.store.set_user(name, salt, digest, rounds, utcnow())
+        except sqlite3.Error as e:
+            return bad(f"could not save: {e}", 500)
+        cs.logins.forget(name)
+        return ok(name)
+
+    async def delete_account(request):
+        try:
+            name = check_name((await body_of(request)).get("name"))
+        except ValueError as e:
+            return bad(f"bad request: {e}")
+        try:
+            found = await cs.store.delete_user(name)
+        except sqlite3.Error as e:
+            return bad(f"could not save: {e}", 500)
+        cs.logins.forget(name)
+        return ok(name) if found else bad("no such account", 404)
+
+    # -- history: a session's samples, statistics, export, activity, backup -------
+    async def session_detail(request):
+        try:
+            tx_id = int(request.match_info["tx"])
+            row = await cs.store.get_session(tx_id)
+            samples = await cs.store.samples(tx_id) if row else []
+        except ValueError:
+            return bad("bad request: not a session number")
+        except sqlite3.Error as e:
+            return bad(f"could not read: {e}", 500)
+        if row is None:
+            return bad("no such session", 404)
+        energy = row["meter_stop"] - row["meter_start"] if row["meter_stop"] is not None else None
+        row["energy_wh"] = energy if energy is not None and energy >= 0 else None
+        return ok({"session": row, "samples": samples})
+
+    async def stats(request):
+        try:
+            rows = await cs.store.all_sessions()
+        except sqlite3.Error as e:
+            return bad(f"could not read: {e}", 500)
+        return ok(session_stats(rows, datetime.now(timezone.utc)))
+
+    async def sessions_csv(request):
+        try:
+            rows = await cs.store.all_sessions()
+        except sqlite3.Error as e:
+            return bad(f"could not read: {e}", 500)
+        out = io.StringIO()
+        w = csv.writer(out)
+        w.writerow(["session", "charger", "connector", "tag", "start (local)", "end (local)", "minutes",
+                    "energy kWh", "low rate kWh", "high rate kWh", "cost", "currency", "result"])
+        local = lambda ts: datetime.fromisoformat(ts).astimezone().strftime("%Y-%m-%d %H:%M") if ts else ""
+        for r in rows:
+            start, stop = parse_iso(r["start_ts"]), parse_iso(r["stop_ts"])
+            minutes = round((stop - start).total_seconds() / 60) if start and stop else ""
+            kwh = lambda wh: f"{wh / 1000:.3f}" if wh is not None else ""
+            w.writerow([r["id"], r["charger_id"], r["connector_id"], r["id_tag"] or "", local(r["start_ts"]),
+                        local(r["stop_ts"]), minutes, kwh(r["energy_wh"]), kwh(r["energy_low_wh"]),
+                        kwh(r["energy_high_wh"]), "" if r["cost"] is None else f"{r['cost']:.2f}",
+                        r["currency"] or "", r["stop_reason"] or ""])
+        name = datetime.now().strftime("charging-%Y-%m-%d.csv")
+        return web.Response(body=("\ufeff" + out.getvalue()).encode(), content_type="text/csv", charset="utf-8",
+                            headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    async def activity(request):
+        try:
+            return ok(await cs.store.activity(200))
+        except sqlite3.Error as e:
+            return bad(f"could not read: {e}", 500)
+
+    async def connections(request):
+        cid = request.match_info["cid"]
+        now = datetime.now(timezone.utc)
+        since = now - timedelta(days=7)
+        try:
+            events = await cs.store.connections(cid, since.isoformat(timespec="seconds"))
+        except sqlite3.Error as e:
+            return bad(f"could not read: {e}", 500)
+        return ok({"events": events, "day": await cs.uptime(cid, 24), "week": uptime_summary(events, since, now)})
+
+    async def backup(request):
+        try:
+            data = await cs.store.backup()
+        except sqlite3.Error as e:
+            return bad(f"could not copy the database: {e}", 500)
+        await cs.record(request["user"], None, "backup", None)
+        name = datetime.now().strftime("charger-backup-%Y-%m-%d.db")
+        return web.Response(body=data, content_type="application/vnd.sqlite3",
+                            headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
     app = web.Application(middlewares=[security_headers, auth])
     r = app.router
     r.add_get("/", index)
@@ -729,6 +1057,16 @@ def build_web_app(cs: CentralSystem) -> web.Application:
         r.add_get(path, public_file)
     r.add_get("/api/state", state)
     r.add_post("/api/safety/dismiss", dismiss)
+    r.add_post("/api/display", save_display)
+    r.add_get("/api/accounts", accounts)
+    r.add_post("/api/accounts", save_account)
+    r.add_post("/api/accounts/delete", delete_account)
+    r.add_get("/api/sessions/{tx}", session_detail)
+    r.add_get("/api/stats", stats)
+    r.add_get("/api/sessions.csv", sessions_csv)
+    r.add_get("/api/activity", activity)
+    r.add_get("/api/backup", backup)
+    r.add_get("/api/chargers/{cid}/connections", connections)
     r.add_post("/api/tariff", save_tariff)
     r.add_post("/api/notify", save_notify)
     r.add_post("/api/notify/test", test_notify)
@@ -741,6 +1079,9 @@ def build_web_app(cs: CentralSystem) -> web.Application:
     r.add_post("/api/chargers/{cid}/limit",
                command(lambda cp, b: cp.set_limit(number(b, "amps"), optional_text(b, "until"))))   # by hand: no reason
     r.add_post("/api/chargers/{cid}/clear-limit", command(lambda cp, b: cp.clear_limit()))
+    r.add_post("/api/chargers/{cid}/goal",
+               command(lambda cp, b: cp.set_goal(number(b, "add_wh"), optional_text(b, "by"), b.get("meta"))))
+    r.add_post("/api/chargers/{cid}/goal/clear", command(lambda cp, b: cp.clear_goal()))
     r.add_post("/api/chargers/{cid}/availability",
                command(lambda cp, b: cp.set_availability(flag(b, "operative"))))
     r.add_post("/api/chargers/{cid}/reset", command(lambda cp, b: cp.reset(flag(b, "hard", False))))
@@ -829,6 +1170,7 @@ async def main() -> None:
 
     await cs.load_notify()
     spawn(cs.health_loop())
+    spawn(cs.upkeep_loop())
     sd_notify("READY=1")
 
     async def watchdog_loop():

@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 import time
+from datetime import datetime, timedelta
 from concurrent.futures import ThreadPoolExecutor
 
 # MIGRATIONS[i] brings the database from schema version i to i + 1
@@ -33,7 +34,45 @@ MIGRATIONS = [
     ALTER TABLE sessions ADD COLUMN cost           REAL;
     ALTER TABLE sessions ADD COLUMN currency       TEXT;
     """,
+    # Web accounts, power samples of sessions, the charger's connection history,
+    # and who changed what in the web app.
+    """
+    CREATE TABLE IF NOT EXISTS users (
+        name       TEXT PRIMARY KEY,
+        salt       BLOB NOT NULL,
+        hash       BLOB NOT NULL,
+        iterations INTEGER NOT NULL,
+        created    TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS samples (
+        tx_id     INTEGER NOT NULL,
+        ts        TEXT    NOT NULL,                     -- UTC, ISO
+        power_w   REAL,
+        energy_wh REAL,                                 -- session energy so far
+        PRIMARY KEY (tx_id, ts)
+    );
+    CREATE TABLE IF NOT EXISTS connections (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        charger_id TEXT NOT NULL,
+        ts         TEXT NOT NULL,
+        event      TEXT NOT NULL                        -- "up" or "down"
+    );
+    CREATE INDEX IF NOT EXISTS connections_by_charger ON connections (charger_id, ts);
+    CREATE TABLE IF NOT EXISTS activity (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts         TEXT NOT NULL,
+        user       TEXT,
+        charger_id TEXT,
+        action     TEXT NOT NULL,
+        detail     TEXT
+    );
+    """,
 ]
+
+# How long the extra history is kept (days).
+KEEP_SAMPLES_DAYS = 2 * 366
+KEEP_CONNECTIONS_DAYS = 90
+KEEP_ACTIVITY_DAYS = 366
 
 
 class Store:
@@ -139,6 +178,96 @@ class Store:
             out.append(d)
         return out
 
+    def all_sessions(self) -> list[dict]:
+        """Every session, oldest first, with its energy (for statistics and the export)."""
+        rows = self._db.execute("SELECT * FROM sessions ORDER BY id")
+        out = []
+        for r in rows:
+            d = dict(r)
+            energy = d["meter_stop"] - d["meter_start"] if d["meter_stop"] is not None else None
+            d["energy_wh"] = energy if energy is not None and energy >= 0 else None
+            out.append(d)
+        return out
+
+    # -- samples: a session's power over time ----------------------------------
+    def add_sample(self, tx_id: int, ts: str, power_w: float | None, energy_wh: float | None) -> None:
+        self._db.execute("INSERT OR REPLACE INTO samples (tx_id, ts, power_w, energy_wh) VALUES (?, ?, ?, ?)",
+                         (tx_id, ts, power_w, energy_wh))
+        self._db.commit()
+
+    def samples(self, tx_id: int) -> list[tuple[str, float | None, float | None]]:
+        rows = self._db.execute("SELECT ts, power_w, energy_wh FROM samples WHERE tx_id = ? ORDER BY ts", (tx_id,))
+        return [(r["ts"], r["power_w"], r["energy_wh"]) for r in rows]
+
+    # -- the charger's connection history ----------------------------------------
+    def add_connection(self, charger_id: str, ts: str, event: str) -> None:
+        self._db.execute("INSERT INTO connections (charger_id, ts, event) VALUES (?, ?, ?)", (charger_id, ts, event))
+        self._db.commit()
+
+    def connections(self, charger_id: str, since: str) -> list[tuple[str, str]]:
+        """(ts, event) from `since` on, plus the last one before it (the state at `since`)."""
+        before = self._db.execute(
+            "SELECT ts, event FROM connections WHERE charger_id = ? AND ts < ? ORDER BY ts DESC, id DESC LIMIT 1",
+            (charger_id, since)).fetchall()
+        rows = self._db.execute(
+            "SELECT ts, event FROM connections WHERE charger_id = ? AND ts >= ? ORDER BY ts, id", (charger_id, since))
+        return [(r["ts"], r["event"]) for r in before] + [(r["ts"], r["event"]) for r in rows]
+
+    # -- who changed what --------------------------------------------------------
+    def add_activity(self, ts: str, user: str | None, charger_id: str | None, action: str, detail: str | None) -> None:
+        self._db.execute("INSERT INTO activity (ts, user, charger_id, action, detail) VALUES (?, ?, ?, ?, ?)",
+                         (ts, user, charger_id, action, detail))
+        self._db.commit()
+
+    def activity(self, limit: int = 100) -> list[dict]:
+        rows = self._db.execute("SELECT ts, user, charger_id, action, detail FROM activity ORDER BY id DESC LIMIT ?",
+                                (limit,))
+        return [dict(r) for r in rows]
+
+    # -- accounts -------------------------------------------------------------------
+    def get_user(self, name: str) -> dict | None:
+        row = self._db.execute("SELECT * FROM users WHERE name = ?", (name,)).fetchone()
+        return dict(row) if row else None
+
+    def users(self) -> list[dict]:
+        return [{"name": r["name"], "created": r["created"]}
+                for r in self._db.execute("SELECT name, created FROM users ORDER BY name")]
+
+    def set_user(self, name: str, salt: bytes, hash_: bytes, iterations: int, created: str) -> None:
+        self._db.execute(
+            "INSERT INTO users (name, salt, hash, iterations, created) VALUES (?, ?, ?, ?, ?) "
+            "ON CONFLICT(name) DO UPDATE SET salt = excluded.salt, hash = excluded.hash, "
+            "iterations = excluded.iterations", (name, salt, hash_, iterations, created))
+        self._db.commit()
+
+    def delete_user(self, name: str) -> bool:
+        cur = self._db.execute("DELETE FROM users WHERE name = ?", (name,))
+        self._db.commit()
+        return cur.rowcount > 0
+
+    # -- upkeep and backup ------------------------------------------------------------
+    def prune(self, now: "datetime") -> None:
+        """Drop history older than the KEEP_* limits."""
+        for table, days in (("samples", KEEP_SAMPLES_DAYS), ("connections", KEEP_CONNECTIONS_DAYS),
+                            ("activity", KEEP_ACTIVITY_DAYS)):
+            cutoff = (now - timedelta(days=days)).isoformat(timespec="seconds")
+            self._db.execute(f"DELETE FROM {table} WHERE ts < ?", (cutoff,))   # table: from the list above
+        self._db.commit()
+
+    def backup(self) -> bytes:
+        """A consistent copy of the whole database, as the bytes of an SQLite file."""
+        copy = sqlite3.connect(":memory:")
+        try:
+            self._db.backup(copy)
+            data = bytearray(copy.serialize())
+            # The header still says WAL (bytes 18-19 = 2), which a copy opened from
+            # memory or on another computer without its -wal file can trip over:
+            # mark it as an ordinary rollback-journal database.
+            data[18:20] = b"\x01\x01"
+            return bytes(data)
+        finally:
+            copy.close()
+
     # -- settings -----------------------------------------------------------
     def get_setting(self, key: str) -> str | None:
         row = self._db.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
@@ -187,6 +316,16 @@ class AsyncStore:
 
     async def recent_sessions(self, limit: int = 20) -> list[dict]:
         return await self._run(self.sync.recent_sessions, limit)
+
+    def __getattr__(self, name):
+        """Every other Store method, run on the worker thread."""
+        fn = getattr(self.sync, name)
+        if not callable(fn) or name.startswith("_"):
+            raise AttributeError(name)
+
+        async def call(*args):
+            return await self._run(fn, *args)
+        return call
 
     async def get_setting(self, key: str) -> str | None:
         return await self._run(self.sync.get_setting, key)

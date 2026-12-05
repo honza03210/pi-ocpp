@@ -86,6 +86,7 @@ class NotifySettings:
 TEXT = {
     "cs": {
         "finished": ("Nabíjení skončilo", "{cid}: {kwh} kWh za {dur}{cost}."),
+        "goal": ("Cíl nabíjení splněn", "{cid}: přidáno {kwh} kWh, nabíjení je pozastavené."),
         "offline": ("Nabíječka je offline", "{cid} se odpojila v {time} a od té doby se nepřipojila."),
         "online": ("Nabíječka je zpět", "{cid} je znovu připojená (pryč {dur})."),
         "fault": ("Porucha nabíječky", "{cid} hlásí {status}: {error}."),
@@ -97,6 +98,7 @@ TEXT = {
     },
     "en": {
         "finished": ("Charging finished", "{cid}: {kwh} kWh in {dur}{cost}."),
+        "goal": ("Charging goal reached", "{cid}: {kwh} kWh added, charging is paused."),
         "offline": ("Charger offline", "{cid} went offline at {time} and hasn't come back."),
         "online": ("Charger back", "{cid} is connected again (away {dur})."),
         "fault": ("Charger fault", "{cid} reports {status}: {error}."),
@@ -107,10 +109,10 @@ TEXT = {
         "test": ("Test", "Charger notifications work."),
     },
 }
-TAGS = {"finished": ["white_check_mark"], "offline": ["warning"], "online": ["electric_plug"],
+TAGS = {"finished": ["white_check_mark"], "goal": ["white_check_mark"], "offline": ["warning"], "online": ["electric_plug"],
         "fault": ["rotating_light"], "no_charge": ["warning"], "no_charge_start": ["warning"], "test": ["bell"]}
 PRIORITY = {"offline": 4, "fault": 4, "no_charge": 4, "no_charge_start": 4}
-EVENT_OF = {"online": "offline", "no_charge_start": "no_charge"}   # sent when that event is on
+EVENT_OF = {"online": "offline", "no_charge_start": "no_charge", "goal": "finished"}   # sent when that event is on
 
 
 def number(value: float, lang: str, digits: int = 1) -> str:

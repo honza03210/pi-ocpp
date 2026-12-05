@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import ctypes
 import ctypes.util
+import json
 import logging
 import os
 import random
@@ -37,6 +38,11 @@ LIVE_MAX_AGE = timedelta(minutes=10)
 PLUGGED_IDLE = {"Preparing", "Finishing", "SuspendedEV", "SuspendedEVSE"}
 RATE_STOP_EVERY_S = 30.0  # while paused, stop a session that starts at most this often per connector
 SPLIT_SAVE_S = 300.0     # how often a running session's cheap/expensive energy is saved
+SAMPLE_EVERY_S = 60.0    # a session's power and energy go into the history at most this often
+SAMPLES_SHOWN = 240      # the most points of the running session sent to the page
+DEFAULT_W_PER_A = 230.0  # one phase, when the charger hasn't been seen charging yet
+GOAL_FORCE = 0.95        # charge at the high rate when the low-rate hours can deliver less than this
+GOAL_RELEASE = 0.80      # ... and stop doing that once they can deliver this much more than needed
 # A sample dated further ahead than this can't be right: its timestamp is ignored.
 FUTURE_TOLERANCE = timedelta(minutes=5)
 
@@ -270,6 +276,9 @@ class Charger(_ChargePoint):
         self.free_vend_tags: set[str] = set()     # idTags the charger uses for free vend
         self.offline_since: float | None = None   # monotonic time the connection ended
         self.rate_key: str | None = None          # a writable ChargeRate-like configuration key
+        self.samples: dict[int, list] = {}        # transaction id -> [(ts, power_w, energy_wh)] of running sessions
+        self.goal: dict | None = None             # see set_goal
+        self._goal_forced = False                 # charging at the high rate because the goal needs it
         self.notifier = None                      # notify.Notifier, set by the CentralSystem
         self.on_fault = None                      # CentralSystem.fault: reports a fault once
         self.offline_at: datetime | None = None   # when the connection ended
@@ -287,7 +296,9 @@ class Charger(_ChargePoint):
             wpa = await self.store.get_setting(self._wpa_key)
             reason = await self.store.get_setting(self._pause_reason_key)
             self._tariff_handled = await self.store.get_setting(self._tariff_handled_key)
+            goal = await self.store.get_setting(self._goal_key)
             rows = await self.store.open_sessions(self.id)
+            samples = {row["id"]: await self.store.samples(row["id"]) for row in rows}
         except sqlite3.Error as e:
             log.error("%s: could not read the database, starting without a saved limit: %s", self.id, e)
             return
@@ -296,6 +307,11 @@ class Charger(_ChargePoint):
         self.pause_until = until if self.limit_a == 0 else None
         self.pause_reason = reason if self.limit_a == 0 else None
         self.watts_per_amp = _clean_wpa(wpa)
+        try:
+            self.goal = json.loads(goal) if goal else None
+        except ValueError:
+            self.goal = None
+        self.samples = {tx: [tuple(x) for x in rows_] for tx, rows_ in samples.items()}
         for row in rows:
             low, high = row.get("energy_low_wh") or 0, row.get("energy_high_wh") or 0
             self.transactions[row["connector_id"]] = {
@@ -322,6 +338,10 @@ class Charger(_ChargePoint):
     @property
     def _pause_reason_key(self) -> str:
         return f"pause_reason:{self.id}"
+
+    @property
+    def _goal_key(self) -> str:
+        return f"goal:{self.id}"
 
     @property
     def _tariff_handled_key(self) -> str:
@@ -473,6 +493,12 @@ class Charger(_ChargePoint):
             except Exception:
                 log.exception("%s: ending a timed pause failed; retrying", self.id)
             try:
+                await self.apply_goal()
+            except CommandError as e:
+                log.warning("%s: could not follow the charging goal (retrying): %s", self.id, e)
+            except Exception:
+                log.exception("%s: following the charging goal failed; retrying", self.id)
+            try:
                 await self.apply_tariff()
             except CommandError as e:
                 log.warning("%s: could not follow the tariff (retrying): %s", self.id, e)
@@ -541,7 +567,9 @@ class Charger(_ChargePoint):
         if self._tariff_handled == since:
             return None
         result = None
-        if self.limit_a != 0:              # a pause of your own is left alone
+        if self.limit_a != 0 and self._goal_needs_high():
+            self._goal_forced = True        # the goal can't wait for the low rate
+        elif self.limit_a != 0:              # a pause of your own is left alone
             log.info("%s: expensive rate until %s; pausing", self.id, period["until"].isoformat(timespec="seconds"))
             self._log("--", "expensive rate: pausing until the cheap rate")
             result = await self._tariff_pause(period)
@@ -718,6 +746,8 @@ class Charger(_ChargePoint):
         if status in NO_POWER and connector_id in self.meter:
             self.meter[connector_id]["power_w"] = 0
             self.meter[connector_id].pop("current_a", None)
+        if status == "Available" and connector_id > 0 and self.goal is not None and self.goal.get("plugged"):
+            spawn(self.clear_goal("ended: the car was unplugged"))
         if status in ("Available", "Unavailable") and connector_id in self.transactions:
             # No transaction can be running on an idle connector: its StopTransaction
             # got lost (or is still queued on the charger; if it arrives later it
@@ -785,6 +815,15 @@ class Charger(_ChargePoint):
         conn, tx = next(((c, t) for c, t in self.transactions.items() if t["transaction_id"] == transaction_id),
                         (None, None))
         await self._finish_split(transaction_id, meter_stop, parse_ts(timestamp))
+        if self.goal is not None and self.goal.get("tx") == transaction_id and tx is not None:
+            try:
+                delivered = float(meter_stop) - float(tx["meter_start"]) - self.goal.get("offset_wh", 0.0)
+            except (TypeError, ValueError):
+                delivered = 0.0
+            self.goal["done_wh"] = self.goal.get("done_wh", 0.0) + max(0.0, delivered)
+            self.goal["tx"], self.goal["offset_wh"] = None, 0.0
+            await self._save_goal()
+        self.samples.pop(transaction_id, None)
         paused_by_us = time.monotonic() - self._rate_stops.get(conn, -1e9) < 120
         if tx is not None and not paused_by_us:      # a pause stopping it is not "finished"
             self._notify_finished(tx, meter_stop, timestamp)
@@ -814,7 +853,176 @@ class Charger(_ChargePoint):
         self._apply_meter_values(connector_id, meter_value)
         await self._learn_watts_per_amp(self.meter.get(connector_id, {}))
         await self._split_energy(connector_id)
+        await self._sample(connector_id)
+        if self.goal is not None:
+            spawn(self.apply_goal())
         return call_result.MeterValues()
+
+    # -- a session's power over time ------------------------------------------------
+    def _tx_for(self, connector_id: int) -> dict | None:
+        tx = self.transactions.get(connector_id)
+        if tx is None and connector_id == 0 and len(self.transactions) == 1:
+            tx = next(iter(self.transactions.values()))   # the whole charger's meter, one session
+        return tx
+
+    async def _sample(self, connector_id: int) -> None:
+        tx = self._tx_for(connector_id)
+        m = self.meter.get(connector_id, {})
+        if tx is None or m.get("energy_wh") is None:
+            return
+        now = time.monotonic()
+        if now - tx.get("sample_t", -1e9) < SAMPLE_EVERY_S:
+            return
+        tx["sample_t"] = now
+        point = (datetime.now(timezone.utc).isoformat(timespec="milliseconds"), m.get("power_w"),
+                 max(0.0, m["energy_wh"] - tx["meter_start"]))
+        self.samples.setdefault(tx["transaction_id"], []).append(point)
+        try:
+            await self.store.add_sample(tx["transaction_id"], *point)
+        except sqlite3.Error as e:
+            log.warning("%s: could not save a power sample: %s", self.id, e)
+
+    def _samples_shown(self, tx_id: int) -> list:
+        """The running session's samples for the page: at most SAMPLES_SHOWN, evenly thinned."""
+        pts = self.samples.get(tx_id) or []
+        if len(pts) > SAMPLES_SHOWN:
+            step = len(pts) / SAMPLES_SHOWN
+            pts = [pts[int(i * step)] for i in range(SAMPLES_SHOWN - 1)] + [pts[-1]]
+        return [[ts, None if w is None else round(w), None if wh is None else round(wh)] for ts, w, wh in pts]
+
+    # -- a charging goal: add this much energy, optionally by a time -------------------
+    # Counted across sessions (a pause on a ChargeRate charger stops the session), so
+    # done_wh holds what finished sessions delivered toward it. Reaching it pauses
+    # charging (reason "goal"); unplugging the car or a resume after that ends it.
+    def goal_progress(self) -> float:
+        g = self.goal
+        if g is None:
+            return 0.0
+        done = g.get("done_wh", 0.0)
+        for conn, tx in self.transactions.items():
+            if tx["transaction_id"] == g.get("tx"):
+                meter = self.meter.get(conn) or (self.meter.get(0) if len(self.transactions) == 1 else None) or {}
+                done += max(0.0, (self._session_energy(tx, meter) or 0) - g.get("offset_wh", 0.0))
+        return done
+
+    def charge_watts(self) -> float:
+        """What charging gives now, or would at the current limit."""
+        live = [m.get("power_w") or 0 for m in self.meter.values()]
+        if any(w > 300 for w in live) and self.connectors.get(1, {}).get("status") == "Charging":
+            return max(live)
+        amps = self.limit_a if self.limit_a else (self.resume_a if self.limit_a == 0 and self.resume_a else self.cfg.max_amps)
+        return (self.watts_per_amp or DEFAULT_W_PER_A) * amps
+
+    def _goal_low_rate_wh(self) -> float | None:
+        """Energy the low-rate hours before the goal's deadline can still deliver; None
+        when that doesn't matter (no deadline, or not charging only at the low rate)."""
+        g = self.goal
+        if g is None or not g.get("by") or not self.tariff.auto:
+            return None
+        now = datetime.now(timezone.utc)
+        by = parse_ts(g["by"])
+        if by is None or by <= now:
+            return 0.0
+        hours = sum((b - a).total_seconds() for a, b in self.tariff.cheap_spans(now, (by - now).total_seconds() / 3600)) / 3600
+        return hours * self.charge_watts()
+
+    def _goal_needs_high(self) -> bool:
+        """The goal can't be met by its deadline in the low-rate hours alone."""
+        g = self.goal
+        if g is None or g.get("reached"):
+            return False
+        cheap = self._goal_low_rate_wh()
+        if cheap is None:
+            return False
+        left = g["add_wh"] - self.goal_progress()
+        return left > cheap * (GOAL_RELEASE if self._goal_forced else GOAL_FORCE) and left > 0
+
+    async def set_goal(self, add_wh, by: str | None = None, meta: dict | None = None) -> str:
+        if isinstance(add_wh, bool) or not isinstance(add_wh, (int, float)) or not 100 <= add_wh <= 300_000:
+            raise ValueError("add_wh must be 100-300000 (Wh)")
+        if by is not None:
+            end = parse_ts(by)
+            now = datetime.now(timezone.utc)
+            if end is None or not now < end <= now + timedelta(hours=72):
+                raise ValueError("by must be a time in the next 72 hours")
+            by = end.isoformat(timespec="seconds")
+        if meta is not None and (not isinstance(meta, dict) or len(json.dumps(meta)) > 300):
+            raise ValueError("meta must be a small JSON object")
+        tx = next(iter(self.transactions.values()), None)
+        offset = 0.0
+        if tx is not None:
+            conn = next(c for c, t in self.transactions.items() if t is tx)
+            offset = self._session_energy(tx, self.meter.get(conn, {})) or 0.0
+        self.goal = {"add_wh": float(add_wh), "by": by, "meta": meta or {}, "done_wh": 0.0,
+                     "tx": tx["transaction_id"] if tx else None, "offset_wh": offset,
+                     "plugged": tx is not None, "set": utcnow(), "reached": None}
+        self._goal_forced = False
+        await self._save_goal()
+        log.info("%s: goal: add %.1f kWh%s", self.id, add_wh / 1000, f" by {by}" if by else "")
+        if self.limit_a == 0 and self.pause_reason == "goal":
+            await self._end_goal_pause()
+        await self.apply_goal()
+        return "Accepted"
+
+    async def clear_goal(self, why: str = "cleared") -> str:
+        had = self.goal is not None
+        self.goal = None
+        self._goal_forced = False
+        await self._save_goal()
+        if had:
+            log.info("%s: goal %s", self.id, why)
+        if self.limit_a == 0 and self.pause_reason == "goal":
+            await self._end_goal_pause()
+        return "Accepted"
+
+    async def _save_goal(self) -> None:
+        await self._persist(self.store.set_setting(self._goal_key, json.dumps(self.goal)) if self.goal
+                            else self.store.delete_setting(self._goal_key))
+
+    async def _end_goal_pause(self) -> None:
+        if self.resume_a:
+            await self.set_limit(self.resume_a)
+        else:
+            await self.clear_limit()
+
+    async def apply_goal(self) -> None:
+        """Bind the goal to a new session, pause when it's reached, and charge at the
+        high rate only when the low-rate hours left before the deadline aren't enough."""
+        g = self.goal
+        if g is None or not self.online:
+            return
+        if g.get("tx") is None and self.transactions:
+            g["tx"] = next(iter(self.transactions.values()))["transaction_id"]
+            g["offset_wh"] = 0.0
+            g["plugged"] = True
+            await self._save_goal()
+        if g.get("reached"):
+            if self.limit_a != 0:           # resumed by hand after the goal: the goal is over
+                await self.clear_goal("ended: charging resumed after it was reached")
+            return
+        if self.goal_progress() >= g["add_wh"]:
+            g["reached"] = utcnow()
+            self._goal_forced = False
+            await self._save_goal()
+            log.info("%s: goal reached (%.1f kWh); pausing", self.id, self.goal_progress() / 1000)
+            self._log("--", "charging goal reached: pausing")
+            self._notify("goal", kwh=notify_mod.number(g["add_wh"] / 1000, self.notifier.lang if self.notifier else "en"))
+            await self.set_limit(0, reason="goal")
+            return
+        needs = self._goal_needs_high()
+        if needs and not self._goal_forced:
+            self._goal_forced = True
+            if self.limit_a == 0 and self.pause_reason == "tariff":
+                log.info("%s: the goal needs the high rate too; charging now", self.id)
+                self._log("--", "charging goal needs the high rate: charging now")
+                await self._end_tariff_pause()
+        elif not needs and self._goal_forced:
+            self._goal_forced = False
+            period = self.tariff.now() if self.tariff.auto else None
+            if period and not period["cheap"] and self.limit_a != 0:
+                log.info("%s: the low-rate hours are enough for the goal again; waiting for them", self.id)
+                await self._tariff_pause(period)
+
 
     # -- what a session cost: its energy in the cheap and the expensive hours -----------
     def _split_add(self, tx: dict, energy_wh: float, at: datetime | None) -> None:
@@ -1303,8 +1511,9 @@ class Charger(_ChargePoint):
             # connector's own readings when there is just one connector.
             meter = self.meter.get(cid) or (self.meter.get(0) if len(ids) == 1 else None) or {}
             tx = self.transactions.get(cid)
-            session = ({k: v for k, v in tx.items() if k not in ("last_wh", "split_saved")}
-                       | {"energy_wh": self._session_energy(tx, meter)}) if tx else None
+            session = ({k: v for k, v in tx.items() if k not in ("last_wh", "split_saved", "sample_t")}
+                       | {"energy_wh": self._session_energy(tx, meter),
+                          "samples": self._samples_shown(tx["transaction_id"])}) if tx else None
             connectors.append({
                 "id": cid,
                 **self.connectors.get(cid, {"status": "Unknown"}),
@@ -1329,6 +1538,11 @@ class Charger(_ChargePoint):
             "pause_reason": self.pause_reason if self.limit_a == 0 else None,
             "pending_disable": self.pending_availability == "Inoperative",
             "lease_error": self.lease_error,
+            "goal": None if self.goal is None else {
+                "add_wh": self.goal["add_wh"], "done_wh": round(self.goal_progress()), "by": self.goal.get("by"),
+                "meta": self.goal.get("meta") or {}, "reached": self.goal.get("reached"),
+                "high_rate": self._goal_forced, "low_rate_wh": self._goal_low_rate_wh(),
+                "watts": round(self.charge_watts())},
             "limit_method": self._method or ("rate" if self.cfg.limit_method == "rate" else None),
             "safety": self.safety,
             "connectors": connectors,

@@ -153,7 +153,7 @@ class ApiTests(SimTestCase):
 
     async def test_state_has_the_display_settings(self):
         r = await self.client.get("/api/state", headers=self.auth)
-        self.assertEqual((await r.json())["display"], {"morning_hour": 6, "battery_kwh": 60})
+        self.assertEqual((await r.json())["display"], {"morning_hour": 6, "battery_kwh": 60, "car_name": ""})
 
     async def test_safety_suggestions_can_be_dismissed_for_every_device(self):
         post = lambda body: self.client.post("/api/safety/dismiss", json=body, headers=self.auth)
