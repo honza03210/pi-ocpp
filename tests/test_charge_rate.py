@@ -32,6 +32,16 @@ class ChargeRateTests(SimTestCase):
         await self.charger.remote_start(1)
         await eventually(lambda: self.charger.transactions and self.box.status == "Charging", what="charging")
 
+    async def test_nothing_is_asked_before_the_boot(self):
+        await self.start_server()
+        self.box = Wallbox(charge_rate=True)
+        sim = await self.connect_sim(box=self.box, boot=False)       # connected, not booted yet
+        await asyncio.sleep(0.15)                                    # longer than the settle time
+        self.assertIsNone(self.charger.safety)                       # still waiting
+        await sim.boot()
+        await eventually(lambda: self.charger.safety is not None, what="safety check after the boot")
+        self.assertIsNone(self.charger.safety["error"])
+
     async def test_found_and_used_for_limits(self):
         await self.connect()
         self.assertEqual(await self.charger.set_limit(10), "Accepted")

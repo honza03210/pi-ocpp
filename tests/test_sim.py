@@ -84,6 +84,7 @@ class SimTestCase(unittest.IsolatedAsyncioTestCase):
         patches = [
             mock.patch.object(Charger, "CONNECT_SETTLE_S", 0.05),
             mock.patch.object(Charger, "BOOT_SETTLE_S", 0.05),
+            mock.patch.object(Charger, "BOOT_WAIT_S", 0.3),
             mock.patch.object(Charger, "LEASE_TICK_S", 0.05),
             mock.patch.object(Charger, "lease_renew_seconds", lambda _self: self.lease_renew_s),
             mock.patch("chargepoint.clock_synced", return_value=True),
@@ -322,10 +323,10 @@ class ClockTests(SimTestCase):
 
         with self.assertRaisesRegex(CommandError, "clock"):
             await self.charger.set_limit(8)
-        await asyncio.sleep(0.3)
+        # The lease loop tries too (after the wait for a boot) and is held back as well.
+        await eventually(lambda: "clock" in (self.charger.lease_error or ""), what="renewal held back")
         self.assertEqual(sim.sets(), [])
         self.assertEqual(self.charger.to_dict()["limit_state"], "pending")
-        self.assertIn("clock", self.charger.lease_error)
 
         synced.stop()   # NTP catches up: the saved limit goes out by itself
         await eventually(lambda: sim.sets(), what="limit applied after sync")

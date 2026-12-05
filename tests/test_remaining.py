@@ -106,6 +106,8 @@ class PerConnectorTests(SimTestCase):
     async def test_connector_reported_later_gets_the_limit(self):
         await self.start_server()
         sim = await self.connect_sim()
+        # The connect-time check reads NumberOfConnectors: let it finish before faking a second one.
+        await eventually(lambda: self.charger.safety is not None, what="connect-time check")
         sim.reject_connector_0 = True
         await self.charger.set_limit(8)
         self.assertEqual(sorted(op[3] for op in sim.sets()), [1])
