@@ -1,0 +1,109 @@
+"""Chargers that take the current from a ChargeRate configuration key instead of
+charging profiles (the evpartner e-Vision Flex Ultra).
+
+    python -m unittest discover -s tests -v
+"""
+from __future__ import annotations
+
+import asyncio
+import unittest
+from test_sim import SimTestCase, eventually  # noqa: E402  (also sets up sys.path)
+
+from sim_charger import Wallbox  # noqa: E402
+from tariff import Tariff  # noqa: E402
+from test_tariff import window  # noqa: E402
+
+
+class ChargeRateTests(SimTestCase):
+
+    async def connect(self, **cfg):
+        await self.start_server(**cfg)
+        self.box = Wallbox(charge_rate=True)
+        self.sim = await self.connect_sim(box=self.box)
+        return self.sim
+
+    async def car_waits(self):
+        """After a stop the simulator says Available; a real car left plugged in is Finishing."""
+        await eventually(lambda: self.box.status == "Available", what="session over")
+        await self.box.set_status("Finishing")
+        await eventually(lambda: self.charger.connectors[1]["status"] == "Finishing", what="car waits")
+
+    async def charging(self):
+        await self.charger.remote_start(1)
+        await eventually(lambda: self.charger.transactions and self.box.status == "Charging", what="charging")
+
+    async def test_found_and_used_for_limits(self):
+        await self.connect()
+        self.assertEqual(await self.charger.set_limit(10), "Accepted")
+        self.assertEqual((self.box.config["ChargeRate"][0], self.box.limit_a), ("10", 10.0))
+        self.assertEqual(self.sim.ops, [])                     # no charging profile sent
+        d = self.charger.to_dict()
+        self.assertEqual((d["limit_method"], d["limit_state"], d["limit_expires"]), ("rate", "active", None))
+
+    async def test_no_limit_means_the_maximum(self):
+        await self.connect()
+        await self.charger.set_limit(8)
+        await self.charger.clear_limit()
+        self.assertEqual(self.box.config["ChargeRate"][0], "16")
+        self.assertIsNone(self.charger.limit_a)
+
+    async def test_profiles_when_the_key_is_missing_or_chosen(self):
+        await self.start_server()
+        sim = await self.connect_sim()                         # an ordinary charger
+        await self.charger.set_limit(10)
+        self.assertEqual(self.charger.to_dict()["limit_method"], "profile")
+        self.assertEqual(sim.ops[-1][1], 10.0)
+
+    async def test_limit_method_profile_overrides(self):
+        await self.connect(limit_method="profile")
+        await self.charger.set_limit(10)
+        self.assertEqual(self.box.config["ChargeRate"][0], "16")
+        self.assertTrue(self.sim.ops)
+
+    async def test_pause_stops_the_session_and_resume_starts_it(self):
+        await self.connect()
+        await self.charger.set_limit(12)
+        await self.charging()
+        await self.charger.set_limit(0)
+        await eventually(lambda: not self.charger.transactions, what="session stopped")
+        self.assertEqual(self.box.config["ChargeRate"][0], "12")   # the key keeps the limit
+        await self.car_waits()
+        await self.charger.set_limit(12)
+        await eventually(lambda: self.charger.transactions and self.box.status == "Charging", what="charging again")
+
+    async def test_a_session_started_while_paused_is_stopped(self):
+        await self.connect()
+        await self.charger.set_limit(0)
+        await self.sim.start_tx("plug-and-charge")             # the car is plugged in
+        await eventually(lambda: not self.charger.transactions and self.box.tx_id is None,
+                         what="session stopped again")
+
+    async def test_the_tariff_pause_and_the_cheap_hours(self):
+        await self.connect()
+        await self.charger.set_limit(12)
+        await self.charging()
+        await self.cs.set_tariff(Tariff.from_dict({"windows": [window(120, 240)], "auto": True}))
+        await eventually(lambda: not self.charger.transactions, what="stopped for the high rate")
+        self.assertEqual((self.charger.limit_a, self.charger.pause_reason), (0, "tariff"))
+        await self.car_waits()
+        await self.cs.set_tariff(Tariff.from_dict({"windows": [window(-60, 60)], "auto": True}))
+        await eventually(lambda: self.charger.transactions and self.box.status == "Charging", what="low rate: charging")
+        self.assertEqual(self.charger.limit_a, 12)
+
+    async def test_put_back_after_a_restart_without_renewals(self):
+        await self.connect()
+        await self.charger.set_limit(9)
+        self.box.config["ChargeRate"][0] = "16"
+        await self.charger._connection.close()
+        await eventually(lambda: not self.charger.online, what="disconnected")
+        self.sim = await self.connect_sim(box=self.box)
+        await eventually(lambda: self.charger._limit_sent is not None, what="limit put back")
+        self.assertEqual(self.box.config["ChargeRate"][0], "9")
+        sent = self.charger._limit_sent
+        self.lease_renew_s = 0.01                              # renewals would be due all the time
+        await asyncio.sleep(0.3)                               # several lease-loop ticks
+        self.assertEqual(self.charger._limit_sent, sent)      # but ChargeRate isn't sent again
+
+
+if __name__ == "__main__":
+    unittest.main()

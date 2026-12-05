@@ -231,6 +231,8 @@ class LimitRaceTests(SimTestCase):
         await super().asyncSetUp()
         await self.start_server()
         self.sim = await self.connect_sim()
+        # Let the re-apply after the boot happen first, or it lands inside the race being tested.
+        await eventually(lambda: not self.charger._boot_pending, what="boot handled")
         await self.charger.set_limit(10)
         self.sim.delay = 0.3
 

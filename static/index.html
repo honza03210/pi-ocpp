@@ -485,6 +485,18 @@ const CS = {
   "This pause doesn't end on its own, even if the Pi stops.": "Tato pauza sama neskončí, ani když se Pi zastaví.",
   "Limited to {a} A": "Omezeno na {a} A",
   "If the Pi stops, full power returns within {m} min.": "Když se Pi zastaví, plný výkon se vrátí do {m} min.",
+  "Charging is stopped. If the Pi stops, it stays stopped until you unplug the car and plug it in again.":
+    "Nabíjení je zastavené. Když se Pi zastaví, zůstane zastavené, dokud auto neodpojíte a znovu nepřipojíte.",
+  "This charger keeps the limit even if the Pi stops.": "Tahle nabíječka si limit nechá, i když se Pi zastaví.",
+  " If the Pi stops first, charging stays stopped until you plug the car in again.":
+    " Když se Pi zastaví dřív, nabíjení zůstane zastavené, dokud auto znovu nepřipojíte.",
+  "This charger keeps limits and pauses if the Pi stops": "Tahle nabíječka si limity a pauzy nechá, i když se Pi zastaví",
+  "It takes the current from its ChargeRate setting, which has no end time. A limit stays until the Pi is back; a paused car charges again once you unplug it and plug it in.":
+    "Proud bere ze svého nastavení ChargeRate, které nemá čas konce. Limit zůstane, dokud se Pi nevrátí; pozastavené auto začne nabíjet, až ho odpojíte a znovu připojíte.",
+  "If the Pi itself is down, the charger keeps its last limit, and a paused car charges again once you unplug it and plug it in.":
+    "Pokud nefunguje samotné Pi, nabíječka si nechá poslední limit a pozastavené auto začne nabíjet, až ho odpojíte a znovu připojíte.",
+  " If the Pi stops while it waits, the car charges again once you unplug it and plug it in.":
+    " Když se Pi zastaví během čekání, auto začne nabíjet, až ho odpojíte a znovu připojíte.",
   "This limit doesn't end on its own, even if the Pi stops.": "Tento limit sám neskončí, ani když se Pi zastaví.",
   "The limit ran out at {time} and couldn't be renewed, so the charger is at full power. ":
     "Limit vypršel v {time} a nepodařilo se ho obnovit, takže nabíječka jede na plný výkon. ",
@@ -1102,10 +1114,13 @@ function draftMorning(c, v) {
   return evening() && k?.session && kw && v !== c.limit_a ? plain(estimate(c, k, kw, new Date())) : "";
 }
 
+// The charger takes its current from the ChargeRate key: no expiry, and a pause stops the session.
+const rateMode = c => c?.limit_method === "rate";
+
 function renderLimit(c) {
   const L = state.limits, fs = state.failsafe, online = c.online, id = esc(c.id);
   if (draftLimit[c.id] && draftLimit[c.id].base !== c.limit_a) delete draftLimit[c.id];
-  const paused = c.limit_a === 0, mins = fs.lease_minutes > 0 ? fs.lease_minutes : null;
+  const rate = rateMode(c), paused = c.limit_a === 0, mins = fs.lease_minutes > 0 && !rate ? fs.lease_minutes : null;
   const val = Math.min(Math.max(draftLimit[c.id]?.value ?? (c.limit_a > 0 ? c.limit_a : resumeAmps(c)), L.min_amps), L.max_amps);
   const mode = online ? editing[c.id] : undefined;
   const dis = online ? "" : "disabled";
@@ -1119,10 +1134,12 @@ function renderLimit(c) {
     now = c.pause_reason === "tariff" ? (after ? t("Waiting for the low rate, then {a} A", {a: after}) : t("Waiting for the low rate, then no limit"))
       : !c.pause_until ? t("Paused (was {a} A)", {a: resumeAmps(c)})
       : after ? t("Paused, then back to {a} A", {a: after}) : t("Paused, then no limit");
-    detail = mins ? t("If the Pi stops, charging resumes within {m} min.", {m: mins}) : t("This pause doesn't end on its own, even if the Pi stops.");
+    detail = rate ? t("Charging is stopped. If the Pi stops, it stays stopped until you unplug the car and plug it in again.")
+      : mins ? t("If the Pi stops, charging resumes within {m} min.", {m: mins}) : t("This pause doesn't end on its own, even if the Pi stops.");
   } else {
     now = t("Limited to {a} A", {a: c.limit_a});
-    detail = mins ? t("If the Pi stops, full power returns within {m} min.", {m: mins}) : t("This limit doesn't end on its own, even if the Pi stops.");
+    detail = rate ? t("This charger keeps the limit even if the Pi stops.")
+      : mins ? t("If the Pi stops, full power returns within {m} min.", {m: mins}) : t("This limit doesn't end on its own, even if the Pi stops.");
   }
   if (c.limit_state === "lapsed") {
     cls = "bad";
@@ -1180,7 +1197,8 @@ function renderLimit(c) {
       </div>
       <div class="draft ${echo.warn ? "warn" : ""}" id="until-echo-${id}">${esc(echo.text)}</div>
       <p class="hint">${after ? t("Then it goes back to {a} A.", {a: after}) : t("Then there's no limit.")}${
-        mins ? t(" If the Pi stops first, charging resumes within {m} min.", {m: mins}) : ""}</p>
+        rate ? t(" If the Pi stops first, charging stays stopped until you plug the car in again.")
+        : mins ? t(" If the Pi stops first, charging resumes within {m} min.", {m: mins}) : ""}</p>
       <div class="row-actions">
         <button class="primary" data-act="pause-until" data-cid="${id}">${paused ? t("Save") : t("Pause|button")}</button>
         <button data-act="edit-close" data-cid="${id}">${t("Cancel")}</button>
@@ -1239,7 +1257,10 @@ function renderSafety(c) {
   if (!fs.charger_auth)
     add("warn", t("Another device on your network could pretend to be the charger"),
       how(t("Give the charger a password: {env}, and enter the same one in the charger.", {env: env("OCPP_CHARGER_PASSWORD")}), "settings-etcocpp-serverenv"), "auth", "security");
-  if (fs.lease_minutes > 0)
+  if (rateMode(c))
+    add("warn", t("This charger keeps limits and pauses if the Pi stops"),
+      how(t("It takes the current from its ChargeRate setting, which has no end time. A limit stays until the Pi is back; a paused car charges again once you unplug it and plug it in."), "evpartner-e-vision-and-other-chargers-that-ignore-charging-profiles"));
+  else if (fs.lease_minutes > 0)
     add("ok", t("Limits and pauses end on their own within {m} min if the Pi stops", {m: fs.lease_minutes}) + (
       c.limit_expires && c.limit_a != null ? ` <span class="muted">${t("(if it stopped now: by {time})", {time: fmtClock(c.limit_expires)})}</span>` : ""));
   else add("bad", t("Limits never end on their own: a pause stays on if the Pi dies"),
@@ -1417,6 +1438,8 @@ function showStale(e) {
   let promise;
   if (!state)        // nothing known yet in this browser: what holds with the default settings
     promise = t("If the Pi itself is down, your car still charges: with the default settings, limits and pauses end on their own within an hour.");
+  else if (state.chargers.some(rateMode))
+    promise = t("If the Pi itself is down, the charger keeps its last limit, and a paused car charges again once you unplug it and plug it in.");
   else if (!(lease > 0)) promise = t("If the Pi itself is down, limits and pauses stay as they were.");
   else if (!state.chargers.some(c => c.limit_a != null))
     promise = t("If the Pi itself is down, your car still charges: there's no limit to lift, the charger just carries on.");
@@ -1612,7 +1635,7 @@ box.addEventListener("click", async e => {
       if (!value) return toast(t("Pick a time to pause until."), {err: true});
       delete pauseDraft[cid];
       if (value === OPEN) {
-        const mins = state.failsafe.lease_minutes;
+        const ch = state.chargers.find(x => x.id === cid), mins = rateMode(ch) ? 0 : state.failsafe.lease_minutes;
         return done(await run(btn, {ok: t("Paused until you resume") + (mins > 0 ? t(" (or within {m} min if the Pi stops)", {m: mins}) : ""),
                                     fail: t("Couldn't pause")}, base + "/limit", {amps: 0}));
       }
@@ -1785,7 +1808,8 @@ function renderTariff(error = "") {
     </fieldset>
     <label class="switch"><input type="checkbox" role="switch" data-p="auto" ${d.auto ? "checked" : ""}> <span>${t("Charge only at the low rate")}</span></label>
     <p class="hint">${t("At the high rate the Pi pauses charging until the low rate starts. Charge now overrides it until the next high-rate period.")}${
-      mins > 0 ? t(" If the Pi stops, the charger goes back to full power within {m} min, also at the high rate.", {m: mins}) : t(" If the Pi stops while it waits, it stays paused.")}</p>
+      state.chargers.some(rateMode) ? t(" If the Pi stops while it waits, the car charges again once you unplug it and plug it in.")
+      : mins > 0 ? t(" If the Pi stops, the charger goes back to full power within {m} min, also at the high rate.", {m: mins}) : t(" If the Pi stops while it waits, it stays paused.")}</p>
     <p class="form-error" role="alert" ${error ? "" : "hidden"}>${esc(error)}</p>
     <div class="row-actions" style="margin-top:16px"><button class="primary" type="submit">${t("Save")}</button><button type="button" data-cancel>${t("Cancel")}</button></div>`;
 }

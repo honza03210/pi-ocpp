@@ -32,6 +32,9 @@ NO_POWER = {"Available", "Preparing", "SuspendedEV", "SuspendedEVSE", "Finishing
             "Unavailable", "Faulted"}
 # Meter samples older than this are history (e.g. replayed after an outage), not live values.
 LIVE_MAX_AGE = timedelta(minutes=10)
+# A car that is plugged in but has no session: a "rate" pause stopped it, and resuming starts it again.
+PLUGGED_IDLE = {"Preparing", "Finishing", "SuspendedEV", "SuspendedEVSE"}
+RATE_STOP_EVERY_S = 30.0  # while paused, stop a session that starts at most this often per connector
 SPLIT_SAVE_S = 300.0     # how often a running session's cheap/expensive energy is saved
 # A sample dated further ahead than this can't be right: its timestamp is ignored.
 FUTURE_TOLERANCE = timedelta(minutes=5)
@@ -260,6 +263,9 @@ class Charger(_ChargePoint):
         self._last_clock_set: float | None = None
         self.free_vend_tags: set[str] = set()     # idTags the charger uses for free vend
         self.offline_since: float | None = None   # monotonic time the connection ended
+        self.rate_key: str | None = None          # a writable ChargeRate-like configuration key
+        self._method: str | None = None           # "profile" or "rate", decided once per connection
+        self._rate_stops: dict[int, float] = {}   # connector id -> monotonic time of our last stop
 
     async def load(self) -> None:
         """Read the saved limit and the open sessions from the database. If the
@@ -430,8 +436,8 @@ class Charger(_ChargePoint):
             except Exception:
                 log.exception("%s: setting the charger's clock failed", self.id)
             try:
-                due = self._limit_sent is None or \
-                    time.monotonic() - self._limit_sent >= self.lease_renew_seconds()
+                due = self._limit_sent is None or (self._method != "rate" and
+                    time.monotonic() - self._limit_sent >= self.lease_renew_seconds())
                 if self.limit_a is not None and due and not self._boot_pending:
                     await self.renew_limit()
             except Exception:
@@ -574,6 +580,8 @@ class Charger(_ChargePoint):
             return None
         if self.limit_lapsed:
             return "lapsed"      # charger is back at full power
+        if self.uses_rate:       # no expiry: either sent this connection or not yet
+            return "pending" if self._limit_sent is None else "active"
         if self.cfg.limit_lease_minutes > 0 and not self.limit_expires:
             return "pending"     # saved, but not (yet) accepted by the charger
         return "active"
@@ -712,6 +720,8 @@ class Charger(_ChargePoint):
             log.info("%s: repeated StartTransaction for session %s; same id again", self.id, tx_id)
         else:
             log.info("%s: session %s started on connector %s (tag %s)", self.id, tx_id, connector_id, id_tag)
+        if self.limit_a == 0 and self.uses_rate:
+            spawn(self._stop_while_paused(connector_id))   # after this answer has gone out
         return call_result.StartTransaction(
             transaction_id=tx_id, id_tag_info={"status": self._tag_status(id_tag, timestamp)})
 
@@ -967,6 +977,14 @@ class Charger(_ChargePoint):
 
     async def _apply_limit(self, amps) -> str:
         """Send the limit to the charger and record it. Caller holds _limit_lock."""
+        if await self.limit_method() == "rate":
+            status = await self._apply_rate(amps)
+            self.limit_a = amps
+            self.limit_expires = None
+            self.lease_error = None
+            self._limit_sent = time.monotonic()
+            problem = await self._persist(self.store.set_setting(self._limit_key, str(amps)))
+            return f"{status} ({problem})" if problem else status
         lease = self.cfg.limit_lease_minutes
         if lease > 0 and self.cfg.require_clock_sync and not clock_trusted():
             raise CommandError("the Pi's clock isn't synchronized (NTP) yet, so the limit can't "
@@ -1039,10 +1057,94 @@ class Charger(_ChargePoint):
 
     async def clear_limit(self) -> str:
         async with self._limit_lock:
-            res = await self._request(call.ClearChargingProfile(id=PROFILE_ID))
-            status = self._expect(res, ok=("Accepted", "Unknown"))  # Unknown = nothing to clear
+            if await self.limit_method() == "rate":
+                status = await self._apply_rate(self.cfg.max_amps)
+            else:
+                res = await self._request(call.ClearChargingProfile(id=PROFILE_ID))
+                status = self._expect(res, ok=("Accepted", "Unknown"))  # Unknown = nothing to clear
             problem = await self._forget_limit()
         return f"{status} ({problem})" if problem else status
+
+    # -- limits through a configuration key ------------------------------------
+    # Some chargers (the evpartner e-Vision Flex Ultra among them) accept charging
+    # profiles but don't act on them; they take the current from a configuration
+    # key, ChargeRate. That key has no expiry and can't go below the charger's
+    # minimum, so with it a limit stays on the charger if the Pi dies, and a pause
+    # is a stopped session, started again when the pause ends.
+
+    async def limit_method(self) -> str:
+        """"rate" (ChargeRate key) or "profile" (SetChargingProfile). LIMIT_METHOD=auto:
+        "rate" when the charger lists a writable ChargeRate key."""
+        if self.cfg.limit_method != "auto":
+            self._method = self.cfg.limit_method
+            return self._method
+        if self._method is None:
+            try:
+                await self.get_configuration()       # finds rate_key
+            except CommandError as e:
+                log.info("%s: could not read the configuration (%s); limiting with charging profiles", self.id, e)
+                return "profile"                    # decided again next time
+            self._method = "rate" if self.rate_key else "profile"
+            log.info("%s: limiting the current with %s", self.id,
+                     f"the {self.rate_key} configuration key" if self.rate_key else "charging profiles")
+        return self._method
+
+    @property
+    def uses_rate(self) -> bool:
+        return self._method == "rate"
+
+    async def _apply_rate(self, amps) -> str:
+        """Set the current with the ChargeRate key; 0 stops the running sessions.
+        Caller holds _limit_lock and has not yet updated self.limit_a."""
+        if amps == 0:
+            failed = None
+            for cid in list(self.transactions):
+                try:
+                    await self._remote_stop_for_pause(cid)
+                except CommandError as e:
+                    log.warning("%s: could not stop the session on connector %s: %s", self.id, cid, e)
+                    failed = f"couldn't stop the running session: {e}"
+            return f"Accepted ({failed})" if failed else "Accepted"
+        key = self.rate_key or "ChargeRate"
+        res = await self._request(call.ChangeConfiguration(key=key, value=str(int(amps))))
+        status = self._expect(res, ok=("Accepted", "RebootRequired"))
+        if self.limit_a == 0:                        # the end of a pause: charge again
+            problem = await self._start_plugged()
+            if problem:
+                status = f"{status} ({problem})"
+        return status
+
+    async def _remote_stop_for_pause(self, connector_id: int) -> None:
+        self._rate_stops[connector_id] = time.monotonic()
+        log.info("%s: paused: stopping the session on connector %s", self.id, connector_id)
+        self._log("--", f"paused: stopping the session on connector {connector_id}")
+        await self.remote_stop(connector_id)
+
+    async def _stop_while_paused(self, connector_id: int) -> None:
+        """A session started during a "rate" pause (the car was plugged in): stop it."""
+        await asyncio.sleep(0.5)
+        last = self._rate_stops.get(connector_id)
+        if last is not None and time.monotonic() - last < RATE_STOP_EVERY_S:
+            log.warning("%s: a session started again right after the pause stopped one; leaving it", self.id)
+            return
+        try:
+            await self._remote_stop_for_pause(connector_id)
+        except CommandError as e:
+            log.warning("%s: could not stop the session during the pause: %s", self.id, e)
+
+    async def _start_plugged(self) -> str | None:
+        """Start a session on each connector where a car waits without one."""
+        for cid in self.connector_ids():
+            status = self.connectors.get(cid, {}).get("status")
+            if cid in self.transactions or status not in PLUGGED_IDLE:
+                continue
+            try:
+                await self.remote_start(cid)
+            except CommandError as e:
+                log.warning("%s: could not start charging again on connector %s: %s", self.id, cid, e)
+                return "couldn't start charging again: unplug the car and plug it in"
+            log.info("%s: pause over: started a session on connector %s", self.id, cid)
+        return None
 
     async def set_availability(self, operative: bool) -> str:
         kind = "Operative" if operative else "Inoperative"
@@ -1076,6 +1178,8 @@ class Charger(_ChargePoint):
             name = k["key"].lower().replace("_", "").replace("-", "")
             if "freevend" in name and "tag" in name and k["value"]:
                 free_vend.add(str(k["value"]))
+            if name == "chargerate" and not k["readonly"]:
+                self.rate_key = k["key"]
             if k["key"] == "NumberOfConnectors":
                 try:
                     self.num_connectors = max(1, int(k["value"]))
@@ -1149,6 +1253,7 @@ class Charger(_ChargePoint):
             "pause_reason": self.pause_reason if self.limit_a == 0 else None,
             "pending_disable": self.pending_availability == "Inoperative",
             "lease_error": self.lease_error,
+            "limit_method": self._method or ("rate" if self.cfg.limit_method == "rate" else None),
             "safety": self.safety,
             "connectors": connectors,
         }

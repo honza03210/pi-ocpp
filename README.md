@@ -208,6 +208,7 @@ pointing at the Pi's local IP.
 | `REMOTE_ID_TAG` | `webui` | idTag used for "Start charging" |
 | `OCPP_CHARGER_PASSWORD` | empty | Require Basic auth from the charger (username = charger id) |
 | `PROFILE_KIND` | `Relative` | Try `Absolute` if your charger rejects limits |
+| `LIMIT_METHOD` | `auto` | `profile` = charging profiles, `rate` = the `ChargeRate` key, `auto` = the key when the charger has one ([why](#evpartner-e-vision-and-other-chargers-that-ignore-charging-profiles)) |
 | `REAPPLY_LIMIT` | 1 | After the charger reboots: 1 = put the saved limit back, 0 = remove it |
 | `REQUIRE_CLOCK_SYNC` | 1 | Hold limits back until NTP has set the Pi's clock once since boot (see above) |
 | `HEARTBEAT_INTERVAL` | 60 | Seconds, sent to the charger on boot |
@@ -225,6 +226,35 @@ connector separately, so none is left unlimited. The
 limit is saved and re-sent when the charger reboots. "Remove limit" clears that profile,
 and the charger goes back to its own maximum. The charger never goes above its hardware
 setting, and the car never draws more than its onboard charger can handle.
+
+### evpartner e-Vision and other chargers that ignore charging profiles
+
+Some chargers accept a charging profile and then don't act on it. The evpartner
+e-Vision Flex Ultra takes its current from its own configuration key, `ChargeRate`
+(6–16 A), instead. With the default `LIMIT_METHOD=auto`, the server reads the charger's
+configuration when it connects and, if there is a writable `ChargeRate` key, limits
+through it:
+
+- **A limit** sets `ChargeRate`. **No limit** sets it to `MAX_AMPS`.
+- **A pause** (yours or the low-rate wait) stops the running session
+  (`RemoteStopTransaction`), because `ChargeRate` can't go to 0. A session that
+  starts during the pause (the car was plugged in) is stopped too. When the pause ends,
+  a new session is started on a connector where a car waits. A paused night therefore
+  shows as two sessions in the history.
+- **The failsafe is weaker.** `ChargeRate` has no expiry, so if the Pi dies a limit stays
+  on the charger, and a paused car only charges again once you unplug it and plug it in
+  (with Plug & Charge on). The web page says so for such a charger.
+
+If your charger does act on profiles after all, set `LIMIT_METHOD=profile` to get the
+expiring limits back. `LIMIT_METHOD=rate` forces the key even if the charger doesn't
+list it.
+
+Setting up the e-Vision Flex Ultra (from evpartner's OCPP guide): with the charger
+plugged into the wall but not into the car, set its Wi-Fi in the EV-charger app, switch
+OCPP on there, enter `ws://<pi-ip>:9000/garage` and Charger ID `0`, and turn on
+Plug & Charge. Check the URL in the **WiFi** menu on the charger's display, unpair the
+app, switch OCPP on in the display menu, and unplug the charger from the wall and plug it in again.
+While OCPP is on, the app can't connect; switch OCPP off on the display to use it.
 
 ## Low and high rate (two-rate tariff)
 

@@ -214,6 +214,9 @@ class MeterTests(SimTestCase):
     async def test_session_energy_is_zero_until_first_reading(self):
         before = datetime.now(timezone.utc) - timedelta(minutes=1)
         await self.send((before, {"Energy.Active.Import.Register": 5000}))
+        # A status the server asks for on connect must not say the connector is idle,
+        # or the session below gets closed as never stopped.
+        self.sim.box.status = "Charging"
         await self.sim.call(call.StartTransaction(connector_id=1, id_tag="x", meter_start=5200,
                                                   timestamp=iso(datetime.now(timezone.utc))))
         session = self.charger.to_dict()["connectors"][0]["session"]

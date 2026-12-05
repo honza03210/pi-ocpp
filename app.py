@@ -80,6 +80,7 @@ class Config:
     heartbeat_interval: int = 60
     response_timeout: int = 30
     profile_kind: str = "Relative"
+    limit_method: str = "auto"          # auto | profile | rate (see Charger.limit_method)
     reapply_limit: bool = True
     limit_lease_minutes: int = 60       # 0 = limits never expire (not fail-safe)
     require_clock_sync: bool = True     # hold limits back until NTP has set the clock
@@ -131,6 +132,10 @@ class Config:
         if kind not in ("Relative", "Absolute"):
             errors.append(f"PROFILE_KIND={env.get('PROFILE_KIND')!r} must be Relative or Absolute")
             kind = "Relative"
+        method = text("LIMIT_METHOD", "auto").lower()
+        if method not in ("auto", "profile", "rate"):
+            errors.append(f"LIMIT_METHOD={env.get('LIMIT_METHOD')!r} must be auto, profile or rate")
+            method = "auto"
         state_dir = env.get("STATE_DIRECTORY", "").split(":")[0]   # set by systemd's StateDirectory=
         cfg = cls(
             ocpp_host=text("OCPP_HOST", "0.0.0.0"),
@@ -149,6 +154,7 @@ class Config:
             heartbeat_interval=number("HEARTBEAT_INTERVAL", 60, low=10, high=86400),
             response_timeout=number("RESPONSE_TIMEOUT", 30, low=1, high=300),
             profile_kind=kind,
+            limit_method=method,
             reapply_limit=flag("REAPPLY_LIMIT", True),
             limit_lease_minutes=number("LIMIT_LEASE_MINUTES", 60, low=0, high=7 * 24 * 60),
             require_clock_sync=flag("REQUIRE_CLOCK_SYNC", True),

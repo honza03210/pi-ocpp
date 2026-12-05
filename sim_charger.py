@@ -52,8 +52,11 @@ def pick(d, *keys, default=None):
 class Wallbox:
     """The physical charger. Survives connection drops; `cp` is set while connected."""
 
-    def __init__(self):
+    def __init__(self, charge_rate: bool = False):
+        """charge_rate: like the evpartner e-Vision, take the current from a ChargeRate
+        configuration key (6-16 A, kept until changed) and ignore charging profiles."""
         self.cp: SimCharger | None = None
+        self.charge_rate = charge_rate
         self.status = "Available"
         self.available = True
         self.tx_id = None
@@ -73,6 +76,8 @@ class Wallbox:
             "ChargeProfileMaxStackLevel": ["10", True],
             "NumberOfConnectors": ["1", True],
         }
+        if charge_rate:
+            self.config["ChargeRate"] = [str(int(HARDWARE_MAX_A)), False]
 
     def clock(self) -> datetime:
         """What the wallbox believes the time is."""
@@ -192,6 +197,9 @@ class SimCharger(ChargePoint):
         sched = pick(cs_charging_profiles, "charging_schedule", "chargingSchedule", default={})
         periods = pick(sched, "charging_schedule_period", "chargingSchedulePeriod", default=[])
         valid_to = pick(cs_charging_profiles, "valid_to", "validTo")
+        if b.charge_rate:
+            logging.info("profile accepted and ignored (this charger uses ChargeRate)")
+            return call_result.SetChargingProfile(status="Accepted")
         b.limit_a = min(float(periods[0]["limit"]), HARDWARE_MAX_A)
         b.limit_valid_to = datetime.fromisoformat(valid_to.replace("Z", "+00:00")) if valid_to else None
         logging.info("limit set to %s A (valid to %s)", b.limit_a, valid_to or "forever")
@@ -200,6 +208,8 @@ class SimCharger(ChargePoint):
 
     @on("ClearChargingProfile")
     async def on_clear_profile(self, **kw):
+        if self.box.charge_rate:
+            return call_result.ClearChargingProfile(status="Accepted")
         self.box.limit_a, self.box.limit_valid_to = HARDWARE_MAX_A, None
         spawn(self.box.update_charging_state())
         return call_result.ClearChargingProfile(status="Accepted")
@@ -218,7 +228,8 @@ class SimCharger(ChargePoint):
         async def reboot():
             if self.box.tx_id is not None:
                 await self.stop_tx("SoftReset" if type == "Soft" else "HardReset")
-            self.box.limit_a, self.box.limit_valid_to = HARDWARE_MAX_A, None
+            if not self.box.charge_rate:       # a configuration key survives a reboot
+                self.box.limit_a, self.box.limit_valid_to = HARDWARE_MAX_A, None
             await asyncio.sleep(1)
             await self.boot()
         spawn(reboot())
@@ -253,6 +264,16 @@ class SimCharger(ChargePoint):
             return call_result.ChangeConfiguration(status="NotSupported")
         if cfg[key][1]:
             return call_result.ChangeConfiguration(status="Rejected")
+        if key == "ChargeRate":
+            try:
+                amps = int(value)
+            except ValueError:
+                return call_result.ChangeConfiguration(status="Rejected")
+            if not 6 <= amps <= HARDWARE_MAX_A:
+                return call_result.ChangeConfiguration(status="Rejected")
+            self.box.limit_a, self.box.limit_valid_to = float(amps), None
+            logging.info("ChargeRate set to %s A", amps)
+            spawn(self.box.update_charging_state())
         cfg[key][0] = value
         return call_result.ChangeConfiguration(status="Accepted")
 
@@ -261,13 +282,15 @@ async def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("url", help="e.g. ws://localhost:9000/SIM1 (last path part = charger id)")
     p.add_argument("--password", help="OCPP_CHARGER_PASSWORD, if the server uses one")
+    p.add_argument("--charge-rate", action="store_true",
+                   help="act like an evpartner e-Vision: current from the ChargeRate key, profiles ignored")
     args = p.parse_args()
     cid = args.url.rstrip("/").rsplit("/", 1)[-1]
     headers = {}
     if args.password:
         headers["Authorization"] = "Basic " + base64.b64encode(f"{cid}:{args.password}".encode()).decode()
 
-    box = Wallbox()
+    box = Wallbox(charge_rate=args.charge_rate)
     spawn(box.physics())
     first = True
     while True:
