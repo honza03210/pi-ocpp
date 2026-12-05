@@ -2067,7 +2067,7 @@ function renderHistory() {
   const days = stats?.days || [], peak = Math.max(1, ...days.map(d => d.wh || 0));
   const monthName = new Date().toLocaleDateString(locale(), {month: "long"});
   const head = `<h2 class="card-h" id="history-h">${t("History")}</h2>`;
-  const summary = stats ? `<dl class="month">
+  const summary = stats && state.sessions.length ? `<dl class="month">
       <div><dd>${fmtKWh(thisMonth?.wh || 0)}</dd><dt>${t("in {month}", {month: monthName})}</dt></div>
       ${thisMonth?.priced ? `<div><dd>${fmtMoney(thisMonth.cost, thisMonth.currency || "")}</dd><dt>${t("cost")}</dt></div>` : ""}
       <div><dd>${thisMonth?.sessions || 0}</dd><dt>${t("sessions")}</dt></div></dl>
