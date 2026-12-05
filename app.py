@@ -11,6 +11,8 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import gzip
+import hashlib
 import hmac
 import json
 import logging
@@ -744,8 +746,22 @@ def build_web_app(cs: CentralSystem) -> web.Application:
             action = action.removeprefix(f"chargers/{cid}/")
         await cs.record(user, cid, action, detail)
 
+    page_gz: dict = {}                    # mtime -> gzipped page: about 200 kB becomes about 45 kB over Wi-Fi
+
     async def index(request):
-        return web.FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+        path = STATIC / "index.html"
+        if "gzip" not in request.headers.get("Accept-Encoding", ""):
+            return web.FileResponse(path, headers={"Cache-Control": "no-cache"})
+        mtime = path.stat().st_mtime
+        if mtime not in page_gz:
+            page_gz.clear()
+            page_gz[mtime] = gzip.compress(path.read_bytes(), 6)
+        body = page_gz[mtime]
+        etag = f'"{hashlib.sha1(body).hexdigest()[:16]}"'
+        if request.headers.get("If-None-Match") == etag:
+            return web.Response(status=304, headers={"ETag": etag})
+        return web.Response(body=body, content_type="text/html", charset="utf-8",
+                            headers={"Content-Encoding": "gzip", "Cache-Control": "no-cache", "ETag": etag, "Vary": "Accept-Encoding"})
 
     async def public_file(request):
         name, kind = PUBLIC_FILES[request.path]
@@ -786,6 +802,7 @@ def build_web_app(cs: CentralSystem) -> web.Application:
             "limits": {"min_amps": cfg.min_amps, "max_amps": cfg.max_amps},
             "display": await cs.get_display(),
             "me": request.get("user"),
+            "me_main": request.get("user") == cfg.ui_user,       # who set up the Pi: the security tips are theirs
             "uptime": {c: await cs.uptime(c) for c in sorted(cs.chargers)},
             "failsafe": {"lease_minutes": cfg.limit_lease_minutes, "health": cs.health,
                          "charger_auth": bool(cfg.charger_password),

@@ -91,6 +91,8 @@
   .dot.run::after { content: ""; position: absolute; inset: -5px; border-radius: 50%; border: 2px solid var(--accent);
                     opacity: 0; animation: breathe 2.4s cubic-bezier(.16, 1, .3, 1) infinite; }
   body.stale .dot.run::after { animation: none; }
+  body.stale #chargers button, body.stale #settings button, body.stale #history button { color: var(--muted); background: transparent; }
+  body.stale #chargers button:not(.quiet), body.stale #history .links button { border-color: var(--line); border-style: dashed; }
   @keyframes breathe { 0% { transform: scale(.6); opacity: .7; } 100% { transform: scale(1.5); opacity: 0; } }
   @media (prefers-reduced-motion: reduce) { .dot.run::after { animation: none; } }
   .sub { margin: 6px 0 0; color: var(--muted); }
@@ -309,6 +311,8 @@
   .bar.scale { position: relative; overflow: visible; }
   .bar .tick { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--text); border-radius: 1px; }
   /* F4: the goal's answer reads like the night answer, not like a footnote */
+  .status.offline .big, .status.offline .facts, .status.offline .goal { color: var(--muted); }
+  .status.offline .big strong, .status.offline .facts dd { color: var(--muted); }
   .goal .outlook { display: flex; gap: 10px; align-items: flex-start; font-size: 16px; line-height: 1.4; color: var(--text); margin: 4px 0 0; }
   .goal .outlook svg { color: var(--accent-ink); margin-top: 3px; }
   .goal.late .outlook svg { color: var(--warn); }
@@ -336,6 +340,10 @@
   .bars { display: flex; align-items: flex-end; gap: 2px; height: 56px; padding: 10px 18px 0; }
   .bars i { flex: 1; min-height: 2px; border-radius: 2px 2px 0 0; background: var(--accent); opacity: .85; }
   .bars i.zero { background: var(--line); }
+  .bars i.m1 { box-shadow: -2px 0 0 var(--surface), -3px 0 0 var(--muted); }
+  .bars i.pick { background: var(--accent-ink); opacity: 1; }
+  .bars { cursor: pointer; }
+  .section.compact { display: flex; align-items: center; justify-content: space-between; gap: 8px 14px; flex-wrap: wrap; padding-top: 6px; padding-bottom: 6px; }
   .bars-axis { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); padding: 2px 18px 8px; }
   .links { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 18px 16px; }
   a.button { display: inline-flex; align-items: center; min-height: 44px; padding: 9px 16px; border: 1px solid var(--line);
@@ -628,7 +636,7 @@ const CS = {
   "New: {a} A, not set yet": "Nový: {a} A, zatím nenastaveno", "New: {a} A, about {kw}, not set yet": "Nový: {a} A, asi {kw}, zatím nenastaveno",
   "{a} A is about {kw}": "{a} A je asi {kw}",
   "No limit": "Bez limitu", "The charger can use its own maximum.": "Nabíječka může jet na své maximum.",
-  "Paused, then back to {a} A": "Pozastaveno, pak zpět na {a} A", "Paused, then no limit": "Pozastaveno, pak bez limitu",
+  "After the pause: back to {a} A": "Po pauze: zpět na {a} A", "After the pause: no limit": "Po pauze: bez limitu",
   "Paused (was {a} A)": "Pozastaveno (bylo {a} A)",
   "If the Pi stops, charging resumes within {m} min.": "Když se Pi zastaví, nabíjení se samo obnoví do {m} min.",
   "This pause doesn't end on its own, even if the Pi stops.": "Tato pauza sama neskončí, ani když se Pi zastaví.",
@@ -879,7 +887,6 @@ const CS = {
   "Copied {n}": "Zkopírováno: {n}",
   // the redesign: status, goal, history, settings
   "Charging goal": "Cíl nabíjení", "Goal reached": "Cíl splněn",
-  "Charging is paused. Unplugging the car or Resume ends the goal.": "Nabíjení je pozastavené. Odpojením auta nebo obnovením nabíjení cíl skončí.",
   "added": "nabito", "battery ≈ {pct} %": "baterie ≈ {pct} %", "≈ +{pct} % of the battery": "≈ +{pct} % baterie",
   "Charging goal…": "Cíl nabíjení…", "Paused: the goal is reached": "Pozastaveno: cíl je splněn",
   "troubleshooting, restart, disable": "potíže, restart, vypnutí", "Connection history…": "Historie připojení…",
@@ -887,7 +894,6 @@ const CS = {
   "Goal removed": "Cíl odebrán", "Couldn't remove the goal": "Cíl se nepodařilo odebrat",
   "Power during the session, up to {kw}": "Výkon během nabíjení, nejvýš {kw}", "peak {kw}": "max. {kw}",
   "Goal: {pct} %": "Cíl: {pct} %", "Goal: +{kwh}": "Cíl: +{kwh}",
-  "Reached at {time}. Charging is paused until you unplug the car or resume.": "Splněno v {time}. Nabíjení je pozastavené, dokud auto neodpojíte nebo nabíjení neobnovíte.",
   "The low-rate hours before {time} aren't enough, so it also charges at the high rate.": "Hodiny nízkého tarifu do {time} nestačí, proto nabíjí i ve vysokém tarifu.",
   "Wanted by {time}. ": "Hotovo do {time}. ", "About {dur} of charging left.": "Zbývá asi {dur} nabíjení.", " At the low rate.": " V nízkém tarifu.",
   "≈ {pct} % now": "teď ≈ {pct} %", "Change goal…": "Změnit cíl…", "Remove goal": "Odebrat cíl",
@@ -934,6 +940,16 @@ const CS = {
   "Remove": "Odebrat", "Phones signed in with it lose access at once.": "Telefony přihlášené tímto účtem okamžitě ztratí přístup.",
   "Account {name} removed": "Účet {name} odebrán",
   // critique round 1
+  "The charger isn't responding": "Nabíječka se neozývá",
+  "Unplug the car and plug it in again. If that doesn't help, restart the charger.": "Odpojte auto a znovu ho zapojte. Když to nepomůže, restartujte nabíječku.",
+  "Keep charging, end the goal": "Nabíjet dál, bez cíle", "Resume charging": "Pokračovat v nabíjení",
+  "Set goal: {what}…": "Nastavit cíl {what}…", "The goal's {time} won't be met.": "Cíl do {time} se nestihne.",
+  "Other time…": "Jiný čas…", "none": "žádný", "Set a limit…": "Nastavit limit…", "no phone alert yet": "chybí upozornění na telefon",
+  "Suggestion: {what}": "Doporučení: {what}", "The goal won't be met in time": "Cíl se nestihne",
+  "Reached at {time}.": "Splněno v {time}.", "The charger isn't responding, so there's no estimate. ": "Nabíječka se neozývá, takže odhad nevím. ",
+  "It may not be ready by {time}.": "Do {time} to nemusí stihnout.", "Not charging: the charger has a problem.": "Nenabíjí: nabíječka má poruchu.",
+  "It won't be ready by {time} like this.": "Takhle to do {time} nestihne.", "Charge to 100 %…": "Dobít na 100 %…",
+  "Today {time}": "Dnes {time}", "tap a day · most {kwh}": "klepněte na den · nejvíc {kwh}",
   "by {time}": "do {time}", "Goal: {what}…": "Cíl: {what}…", "Full power ({a} A, about {kw})": "Plný výkon ({a} A, asi {kw})",
   "Full power ({a} A)": "Plný výkon ({a} A)", "Maintenance": "Údržba nabíječky", "{pct} % of {to} %": "{pct} % z {to} %",
   "Battery now (%, estimated)": "Baterie teď (%, odhad)", "Energy still to add (kWh)": "Kolik ještě nabít (kWh)",
@@ -1006,6 +1022,8 @@ const passesOpen = new Set();   // charger ids whose "checks pass" list is open
 const lastHead = {};            // charger id -> last announced status, for screen readers
 const stopping = {};            // "charger:connector" -> {at, tx}: a stop the charger accepted, not seen yet
 const pauseDraft = {};          // charger id -> "HH:MM" picked in the Pause until editor
+const pauseCustom = {};         // charger id -> true when "Other time…" shows the time field
+let barPick = null;             // the history day tapped, shown under the bars
 const MOON = '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>';
 
 // The last state is kept in the browser, so a page opened while the Pi is down
@@ -1162,14 +1180,13 @@ function connectorStatus(c, k) {
   const m = k.meter || {}, s = k.session;
   if (s && stopping[`${c.id}:${k.id}`])
     return {tone: "", head: t("Stopping…"), sub: t("Waiting for the charger to end the session.")};
-  if (!c.online) return {tone: "", head: t("Offline"), sub: t("Last heard from {when}. Nothing here is live.", {when: fmtWhen(c.last_seen)})};
+  if (!c.online) return {tone: "", head: t("The charger isn't responding"), brief: t("Offline"), sub: t("Last heard from {when}. Nothing here is live.", {when: fmtWhen(c.last_seen)})};
   if (c.disabled) return {tone: "bad", head: t("Disabled"), sub: t("It won't charge until you enable it, even if the Pi dies.")};
   switch (k.status) {
     // brief: the same without the power, so screen readers hear a change of state, not of kW
     case "Charging": return {tone: "run", head: m.power_w > 0 ? t("Charging at {kw}", {kw: fmtKW(m.power_w)}) : t("Charging"), brief: t("Charging")};
     case "SuspendedEVSE":
-      if (c.limit_a === 0 && c.pause_reason === "goal")
-        return {tone: "ok", head: t("Goal reached"), sub: t("Charging is paused. Unplugging the car or Resume ends the goal.")};
+      if (c.limit_a === 0 && c.pause_reason === "goal") return {tone: "ok", head: t("Goal reached")};
       if (c.limit_a === 0 && c.pause_reason === "tariff" && c.pause_until)
         return {tone: "", head: t("Waiting for the low rate"), sub: t("It starts charging at {time}.", {time: fmtClock(c.pause_until)})};
       if (c.limit_a === 0) return c.pause_until
@@ -1180,7 +1197,7 @@ function connectorStatus(c, k) {
     case "SuspendedEV": return {tone: "ok", head: t("Car isn't taking power"), sub: t("It's full, or waiting for its own charging schedule.")};
     case "Preparing": return {tone: "ok", head: t("Plugged in, about to start"), sub: s ? "" : t("Waiting for a start: a card, the app, or Start charging below.")};
     case "Finishing": return c.limit_a === 0 && c.pause_reason === "goal"
-      ? {tone: "ok", head: t("Goal reached"), sub: t("Charging is paused. Unplugging the car or Resume ends the goal.")}
+      ? {tone: "ok", head: t("Goal reached")}
       : {tone: "ok", head: t("Done, you can unplug")};
     case "Available": return {tone: "", head: t("Ready"), sub: c.limit_a === 0 && c.pause_reason === "tariff" && c.pause_until
       ? t("No car plugged in. When you plug in, it charges from {time}, at the low rate.", {time: fmtClock(c.pause_until)})
@@ -1188,7 +1205,8 @@ function connectorStatus(c, k) {
       ? t("No car plugged in. It starts charging when you plug in.") : t("No car plugged in.")};
     case "Reserved": return {tone: "", head: t("Reserved")};
     case "Unavailable": return {tone: "bad", head: t("Unavailable"), sub: t("The charger won't charge on this connector.")};
-    case "Faulted": return {tone: "bad", head: t("Charger fault"), sub: fault(k.error_code, k.info)};
+    case "Faulted": return {tone: "bad", head: t("Charger fault"), sub: fault(k.error_code, k.info) + " " +
+      t("Unplug the car and plug it in again. If that doesn't help, restart the charger.")};
     default: return {tone: "", head: t("Waiting for the charger's status")};
   }
 }
@@ -1327,14 +1345,16 @@ function renderConnector(c, k, many) {
   const st = connectorStatus(c, k), s = k.session, m = k.meter || {};
   const facts = [];
   if (s) {
-    facts.push([k.status === "Charging" ? t("Running for") : t("Plugged in for"), fmtDur(s.start)]);
+    // Offline or unreachable: the time stops where the news stopped.
+    facts.push([k.status === "Charging" ? t("Running for") : t("Plugged in for"),
+      fmtDur(s.start, !c.online && c.last_seen ? c.last_seen : stale && lastOk ? new Date(lastOk).toISOString() : undefined)]);
   }
   if (m.soc != null) facts.push([t("Battery"), Math.round(m.soc) + " %"]);
   // The big number: what this session put in, and what that is for the battery.
   const cap = state.display.battery_kwh, level = goalLevel(c);
   const big = s ? `<div class="big"><strong>${fmtKWh(s.energy_wh)}</strong><span>${t("added")}${
       level != null ? ""        // the goal shows the battery level
-      : cap && s.energy_wh > 0 ? " · " + t("≈ +{pct} % of the battery", {pct: Math.round(s.energy_wh * EFF / 1000 / cap * 100)}) : ""}</span></div>
+      : cap && s.energy_wh * EFF / 1000 / cap >= 0.005 ? " · " + t("≈ +{pct} % of the battery", {pct: Math.round(s.energy_wh * EFF / 1000 / cap * 100)}) : ""}</span></div>
     ${sparkline(s.samples, {maxW: (kwAt(c, state.limits.max_amps) || 0) * 1000})}` : "";
   const T = tariff();
   if (s && T) { const cost = sessionCost(s); if (cost != null) facts.push([t("Cost so far"), fmtMoney(cost, T.currency)]); }
@@ -1345,17 +1365,23 @@ function renderConnector(c, k, many) {
   const stoppingNow = !!stopping[`${c.id}:${k.id}`];
   const stopped = stoppedHere(c, k);
   // Stop ends the session; Pause holds charging off and comes back by itself.
+  const faulted = ["Faulted", "Unavailable"].includes(k.status);
+  const pausedHere = s && c.limit_a === 0 && !stoppingNow;
+  const resumeBtn = pausedHere ? `<button class="primary" data-act="resume" data-cid="${id}" ${c.online ? "" : "disabled"}>${
+      c.pause_reason === "tariff" ? t("Charge now (high rate)") : c.pause_reason === "goal" ? t("Keep charging, end the goal") : t("Resume charging")}</button>
+    ${c.pause_reason === "goal" ? "" : `<button data-act="pause-menu" data-cid="${id}" aria-expanded="${editing[c.id] === "pause"}" aria-controls="editor-${id}" ${c.online ? "" : "disabled"}>${t("Change pause…")}</button>`}` : "";
+  const restart = faulted && c.online ? `<button data-act="reset-soft" data-cid="${id}">${t("Restart charger…")}</button>` : "";
   const action = s
-    ? (c.limit_a !== 0 && !stoppingNow ? `<button data-act="pause-menu" data-cid="${id}" aria-expanded="${editing[c.id] === "pause"}" aria-controls="editor-${id}" ${c.online ? "" : "disabled"}>${t("Pause…")}</button>` : "") +
+    ? resumeBtn + restart + (c.limit_a !== 0 && !stoppingNow && !faulted ? `<button data-act="pause-menu" data-cid="${id}" aria-expanded="${editing[c.id] === "pause"}" aria-controls="editor-${id}" ${c.online ? "" : "disabled"}>${t("Pause…")}</button>` : "") +
       `<button data-act="stop" data-cid="${id}" data-conn="${k.id}" ${c.online && !stoppingNow ? "" : "disabled"}>${t("Stop session")}</button>`
-    : stopped ? ""
+    : stopped ? restart
     : (c.online && !c.disabled && !["Faulted", "Unavailable", "Available"].includes(k.status)
       // Primary only when a car is plugged in; with none, the charger would refuse or wait.
       ? `<button class="${k.status === "Available" ? "" : "primary"}" data-act="start" data-cid="${id}" data-conn="${k.id}">${t("Start charging")}</button>` : "");
   const lg = c.last_goal, lgText = lg && (lg.meta?.to_pct != null ? `${lg.meta.to_pct} %` : fmtKWh(lg.add_wh)) +
     (lg.by ? " " + t("by {time}", {time: fmtClock(nextOccurrence(hhmm(new Date(lg.by))))}) : "");
   const goalBtn = !c.goal && c.online && !c.disabled && !stale && !["Faulted", "Unavailable"].includes(k.status)
-    ? (lg ? `<button data-act="goal" data-cid="${id}">${t("Goal: {what}…", {what: lgText})}</button>`
+    ? (lg ? `<button data-act="goal" data-cid="${id}">${t("Set goal: {what}…", {what: lgText})}</button>`
           : `<button data-act="goal" data-cid="${id}">${t("Charging goal…")}</button>`) : "";
   const enable = c.disabled && c.online ? `<button class="primary" data-act="enable" data-cid="${id}">${t("Enable charger")}</button>` : "";
   const pending = c.pending_disable
@@ -1366,7 +1392,7 @@ function renderConnector(c, k, many) {
          <button class="primary" data-act="start" data-cid="${id}" data-conn="${k.id}">${t("Start again")}</button></div>` : "";
   // "Naposledy: nabíjí 11 kW": the status continues the sentence, so it starts in lower case.
   const head = stale ? t("Last known: ") + st.head.replace(/^\p{Lu}(?!\p{Lu})/u, ch => ch.toLowerCase()) : st.head;
-  return `<div class="status" data-key="conn-${k.id}">
+  return `<div class="status ${c.online ? "" : "offline"}" data-key="conn-${k.id}">
     ${many ? `<div class="conn-label">${t("Connector {id}", {id: k.id})}</div>` : ""}
     <div class="headline"><span class="dot ${st.tone}" aria-hidden="true"></span><h3>${head}</h3></div>
     ${st.sub ? `<p class="sub ${st.tone === "bad" ? "bad" : ""}">${st.sub}</p>` : ""}
@@ -1406,9 +1432,11 @@ function untilEcho(c, value) {
     const dur = mins >= 60 ? `${Math.floor(mins / 60)} h ${mins % 60} min` : `${mins} min`;
     text = t(today ? "Until {time} today (in {dur})." : "Until {time} tomorrow (in {dur}).", {time: fmtClock(end), dur});
   } else text = t("Until you resume.");
-  if (!evening() || !k?.session) return {text, warn: false};
+  const by = c.goal?.by && !c.goal.reached ? new Date(c.goal.by) : null;
+  const missGoal = by && (!end || end >= by) ? " " + t("The goal's {time} won't be met.", {time: fmtClock(by)}) : "";
+  if (!evening() || !k?.session) return {text: text + missGoal, warn: !!missGoal};
   const o = pauseOutcome(c, k, end);
-  return {text: `${text} ${plain(o.html)}`, warn: o.tone === "warn"};
+  return {text: `${text} ${plain(o.html)}${missGoal}`, warn: o.tone === "warn" || !!missGoal};
 }
 // What happens after a pause: the server goes back to the last limit above 0 (amps), or none (null).
 const afterPause = c => c.limit_a > 0 ? c.limit_a : c.limit_a === 0 && c.resume_a ? c.resume_a : null;
@@ -1448,14 +1476,16 @@ function pauseEditor(c) {
   const fs = state.failsafe, id = esc(c.id), rate = rateMode(c), paused = c.limit_a === 0;
   const mins = fs.lease_minutes > 0 && !rate ? fs.lease_minutes : null, after = afterPause(c);
   const value = pauseDraft[c.id] ??= paused && !c.pause_until ? OPEN : paused ? hhmm(new Date(c.pause_until)) : defaultUntil();
-  const echo = untilEcho(c, value);
+  const echo = untilEcho(c, value), choices = pauseChoices();
+  const custom = pauseCustom[c.id] || !choices.some(([, v]) => v === value);
   return `<div class="editor" id="editor-${id}">
-      <div class="until">
+      <div class="until" ${custom ? "" : "hidden"}>
         <label for="until-${id}">${t("Pause until")}</label>
         <input type="time" id="until-${id}" value="${value === OPEN ? "" : value}" data-until="${id}" aria-describedby="until-echo-${id}">
       </div>
       <div class="presets" role="group" aria-label="${t("Quick choices")}">
-        ${pauseChoices().map(([label, t]) => `<button class="chip" data-act="until-preset" data-cid="${id}" data-time="${t}" aria-pressed="${t === value}">${label}</button>`).join("")}
+        ${choices.map(([label, t]) => `<button class="chip" data-act="until-preset" data-cid="${id}" data-time="${t}" aria-pressed="${!custom && t === value}">${label}</button>`).join("")}
+        <button class="chip" data-act="until-other" data-cid="${id}" aria-pressed="${custom}">${t("Other time…")}</button>
       </div>
       <div class="draft ${echo.warn ? "warn" : ""}" id="until-echo-${id}">${esc(echo.text)}</div>
       <p class="hint">${after ? t("Then it goes back to {a} A.", {a: after}) : t("Then there's no limit.")}${
@@ -1472,7 +1502,9 @@ function renderLimit(c) {
   const L = state.limits, fs = state.failsafe, online = c.online, id = esc(c.id);
   if (draftLimit[c.id] && draftLimit[c.id].base !== c.limit_a) delete draftLimit[c.id];
   const rate = rateMode(c), paused = c.limit_a === 0, mins = fs.lease_minutes > 0 && !rate ? fs.lease_minutes : null;
-  const val = Math.min(Math.max(draftLimit[c.id]?.value ?? (c.limit_a > 0 ? c.limit_a : resumeAmps(c)), L.min_amps), L.max_amps);
+  const mid = Math.max(L.min_amps, Math.floor((L.min_amps + L.max_amps) / 4) * 2);
+  // No limit yet: start in the middle, so Set always changes something.
+  const val = Math.min(Math.max(draftLimit[c.id]?.value ?? (c.limit_a > 0 ? c.limit_a : c.limit_a == null ? mid : resumeAmps(c)), L.min_amps), L.max_amps);
   const mode = online ? editing[c.id] : undefined;
   const dis = online ? "" : "disabled";
 
@@ -1482,12 +1514,12 @@ function renderLimit(c) {
   const after = afterPause(c), leaseErr = esc(serverText(c.lease_error || ""));
   if (c.limit_a == null) { now = t("No limit"); detail = t("The charger can use its own maximum."); }
   else if (paused) {
-    now = c.pause_reason === "goal" ? t("Paused: the goal is reached")
+    now = c.pause_reason === "goal" ? (after ? t("After the pause: back to {a} A", {a: after}) : t("After the pause: no limit"))
       : c.pause_reason === "tariff" ? (after ? t("Waiting for the low rate, then {a} A", {a: after}) : t("Waiting for the low rate, then no limit"))
       : !c.pause_until ? t("Paused (was {a} A)", {a: resumeAmps(c)})
-      : after ? t("Paused, then back to {a} A", {a: after}) : t("Paused, then no limit");
+      : after ? t("After the pause: back to {a} A", {a: after}) : t("After the pause: no limit");
     detail = rate ? t("Charging is stopped. If the Pi stops, it stays stopped until you unplug the car and plug it in again.")
-      : mins ? t("If the Pi stops, charging resumes within {m} min.", {m: mins}) : t("This pause doesn't end on its own, even if the Pi stops.");
+      : mins ? "" : t("This pause doesn't end on its own, even if the Pi stops.");   // the editor and the safety list say the rest
   } else {
     const kw = kwAt(c, c.limit_a), full = c.limit_a >= L.max_amps;
     now = full ? (kw ? t("Full power ({a} A, about {kw})", {a: c.limit_a, kw: fmtKw(kw)}) : t("Full power ({a} A)", {a: c.limit_a}))
@@ -1512,7 +1544,8 @@ function renderLimit(c) {
   // The buttons stay in place; the one whose editor is open is shown pressed.
   const toggle = (act, label, open) =>
     `<button data-act="${act}" data-cid="${id}" aria-expanded="${open}" aria-controls="editor-${id}" ${dis}>${label}</button>`;
-  const buttons = `<div class="row-actions main">${paused
+  const inSession = c.connectors.some(k => k.session);
+  const buttons = `<div class="row-actions main">${paused && !inSession
     ? `<button class="primary" data-act="resume" data-cid="${id}" ${dis}>${c.pause_reason === "tariff" ? t("Charge now (high rate)") : t("Resume at {a} A", {a: resumeAmps(c)})}</button>
        ${toggle("pause-menu", t("Change pause…"), mode === "pause")}${toggle("edit", t("Change limit"), mode === "limit")}`
     : `${toggle("edit", t("Change limit"), mode === "limit")}${c.connectors.some(k => k.session) ? "" : toggle("pause-menu", t("Pause…"), mode === "pause")}`}</div>`;
@@ -1542,6 +1575,9 @@ function renderLimit(c) {
   } else if (mode === "pause" && !c.connectors.some(k => k.session)) {
     editor = pauseEditor(c);
   }
+  if (c.limit_a == null && mode !== "limit" && !(mode === "pause" && !c.connectors.some(k => k.session)) && c.limit_state !== "pending" && c.limit_state !== "lapsed")
+    return `<div class="section compact" data-key="limit"><span><span class="muted">${t("Current limit")}:</span> ${t("none")}</span>
+      <button class="quiet" data-act="edit" data-cid="${id}" aria-expanded="false" aria-controls="editor-${id}" ${dis}>${t("Set a limit…")}</button></div>`;
   return `<div class="section" data-key="limit">
     <h4>${t("Current limit")}</h4>
     <div class="limit-now ${cls}">${now}</div>
@@ -1556,7 +1592,7 @@ function renderSafety(c) {
   const dismissed = new Set(fs.dismissed || []);
   const how = (html, anchor) => `<div class="how">${html}${anchor ? ` <a href="${README}${anchor}" target="_blank" rel="noopener">${t("Guide")}</a>` : ""}</div>`;
   const env = name => t("set <code>{name}</code> in <code>{file}</code> and restart the server", {name, file: ENV_FILE});
-  const add = (level, text, fix = "", key = null, group = "night") => rows.push({level, text, fix, key, group});
+  const add = (level, text, fix = "", key = null, group = "night", short = null) => rows.push({level, text, fix, key, group, short});
   const charges = s && !s.error && s.autostart === "yes";
   if (!c.online && !s) add("pending", t("Not checked yet: the charger is offline."));
   else if (!s) add("pending", t("Checking whether the charger charges without the Pi…"));
@@ -1605,7 +1641,7 @@ function renderSafety(c) {
   const h = fs.health;
   if (!h.configured) add("warn", t("You won't get a phone alert if the Pi goes down"),
     `<div class="how">${t("Create a free check at an uptime monitor such as healthchecks.io and enter its address in Notifications.")}</div>
-      <div class="li-acts"><button data-act="notify">${t("Notifications…")}</button></div>`, "health");
+      <div class="li-acts"><button data-act="notify">${t("Notifications…")}</button></div>`, "health", "night", t("no phone alert yet"));
   else if (!h.last_ping) add("pending", t("Uptime monitor not pinged yet"));
   else if (!h.ok) add("warn", t("Uptime monitor ping failing: {err}", {err: esc(h.error || t("the monitor answered with an error"))}));
   else if (h.reported !== "ok") add("warn", t("Uptime monitor alerted: {x}", {x: esc(h.reported)}));
@@ -1619,7 +1655,8 @@ function renderSafety(c) {
   if (nBad) { tone = "bad"; lead = icon("bad"); text = t("Overnight safety needs attention · {n}", {n: tn(nBad, "problem")}); }
   else if (!s && c.online) { tone = "calm"; lead = icon("pending"); text = t("Checking whether it charges without the Pi…"); }
   else if (charges && !nWarn) { tone = "ok"; lead = icon("ok"); text = t("All set: it charges even if the Pi dies"); }
-  else if (charges) { tone = "calm"; lead = icon("ok"); text = `${t("Charges even if the Pi dies")} <span class="count">${tn(nWarn, "suggestion")}</span>`; }
+  else if (charges) { tone = "calm"; lead = icon("ok"); const one = nWarn === 1 && rows.find(r => r.level === "warn" && r.group !== "security");
+    text = `${t("Charges even if the Pi dies")} <span class="count">${one?.short ? t("Suggestion: {what}", {what: one.short}) : tn(nWarn, "suggestion")}</span>`; }
   else { tone = "warn"; lead = icon("warn"); text = t("Not confirmed that it charges without the Pi") + (nWarn > 1 ? ` · ${tn(nWarn - 1, "more suggestion")}` : ""); }
   const open = safetyOpen[c.id] ?? tone === "bad";
   const labels = {ok: t("OK"), warn: t("Suggestion"), bad: t("Problem"), pending: t("Pending"), dismissed: t("Set aside")};
@@ -1627,7 +1664,7 @@ function renderSafety(c) {
   const order = {bad: 0, warn: 1, pending: 2, ok: 3, dismissed: 4};
   rows.sort((a, b) => order[a.level] - order[b.level]);
   const item = r => `<li class="${r.level}">${icon(r.level, labels[r.level])}<div>${r.text}${r.level === "dismissed" ? ` <span class="muted">${t("(set aside)")}</span>` : r.fix}
-      ${r.key && r.level === "warn" ? `<div class="li-acts"><button class="quiet" data-act="dismiss" data-item="${r.key}">${t("Not now")}</button></div>` : ""}
+      ${r.key && r.level === "warn" && (r.group !== "security" || state.me_main) ? `<div class="li-acts"><button class="quiet" data-act="dismiss" data-item="${r.key}">${t("Not now")}</button></div>` : ""}
       ${r.level === "dismissed" ? `<div class="li-acts"><button class="quiet" data-act="undismiss" data-item="${r.key}">${t("Show again")}</button></div>` : ""}</div></li>`;
   const security = rows.filter(r => r.group === "security");
   // What needs you first; the passing checks fold into one line.
@@ -1732,7 +1769,8 @@ function render() {
   for (const c of state.chargers) {
     const k = c.connectors.find(x => x.session) || c.connectors[0];
     const st = k && connectorStatus(c, k);
-    const head = st ? st.brief || st.head : t(c.online ? "Online" : "Offline");
+    const o = c.goal && goalOutlook(c);
+    const head = (st ? st.brief || st.head : t(c.online ? "Online" : "Offline")) + (o?.late || o?.waiting === "fault" ? ". " + t("The goal won't be met in time") : "");
     if (lastHead[c.id] !== undefined && lastHead[c.id] !== head) said.push(`${c.id}: ${head}`);
     lastHead[c.id] = head;
   }
@@ -1803,7 +1841,7 @@ async function poll() {
     state = await api("/api/state");
     lastOk = new Date(); lastErr = null;
     cache.state = state; cache.at = lastOk.toISOString(); saveCache();
-    if (stale) { stale = false; document.body.classList.remove("stale"); $("#chargers").inert = false; }
+    if (stale) { stale = false; document.body.classList.remove("stale"); for (const id of ["chargers", "history", "settings"]) $("#" + id).inert = false; }
     settleStops();
     render();
     loadStats();
@@ -1817,7 +1855,7 @@ async function poll() {
     if (!stale) {
       stale = true;
       document.body.classList.add("stale");
-      $("#chargers").inert = true;        // greyed out, and not usable by keyboard or screen reader either
+      for (const id of ["chargers", "history", "settings"]) $("#" + id).inert = true;   // greyed out, and not usable by keyboard or screen reader either
       if (state) render();
       else $("#chargers").innerHTML = `<div class="card empty">${t("Nothing to show yet: this browser hasn't reached the Pi before.")}</div>`;
     }
@@ -1910,7 +1948,8 @@ box.addEventListener("click", async e => {
   const connector_id = +btn.dataset.conn || 1;
   const c = findCharger(cid);
   const done = r => { if (r) { delete draftLimit[cid]; delete editing[cid]; render(); } return r; };
-  const focusIn = sel => requestAnimationFrame(() => box.querySelector(`[data-key="charger-${CSS.escape(cid)}"] ${sel}`)?.focus());
+  // focusVisible: the ring shows even when the editor was opened with a tap or a click.
+  const focusIn = sel => requestAnimationFrame(() => box.querySelector(`[data-key="charger-${CSS.escape(cid)}"] ${sel}`)?.focus({focusVisible: true}));
   switch (btn.dataset.act) {
     case "start":
       return run(btn, {ok: t("Asked the charger to start charging"), fail: t("Couldn't start charging"),
@@ -1935,13 +1974,16 @@ box.addEventListener("click", async e => {
       return requestAnimationFrame(() => {
         const card = box.querySelector(`[data-key="charger-${CSS.escape(cid)}"]`);
         const el = card?.querySelector('[data-act="until-preset"][aria-pressed="true"]') || card?.querySelector(".editor input[type=time]");
-        el?.focus(); el?.closest(".editor")?.scrollIntoView({block: "nearest", behavior: "smooth"});
+        el?.focus({focusVisible: true}); el?.closest(".editor")?.scrollIntoView({block: "nearest", behavior: "smooth"});
       });
     case "until-preset":
-      pauseDraft[cid] = btn.dataset.time; return render();
+      pauseDraft[cid] = btn.dataset.time; delete pauseCustom[cid]; return render();
+    case "until-other":
+      pauseCustom[cid] = true; if (pauseDraft[cid] === OPEN) pauseDraft[cid] = defaultUntil(); render();
+      return $(`#until-${CSS.escape(cid)}`)?.focus();
     case "edit-close": {
       const back = editing[cid] === "pause" ? "pause-menu" : "edit";
-      delete editing[cid]; delete draftLimit[cid]; delete pauseDraft[cid]; render(); return focusIn(`[data-act="${back}"]`);
+      delete editing[cid]; delete draftLimit[cid]; delete pauseDraft[cid]; delete pauseCustom[cid]; render(); return focusIn(`[data-act="${back}"]`);
     }
     case "preset":
       setDraft(cid, +btn.dataset.amps); return render();
@@ -1960,7 +2002,7 @@ box.addEventListener("click", async e => {
     case "pause-until": {
       const value = pauseDraft[cid] ?? btn.closest(".editor").querySelector("input[type=time]").value;
       if (!value) return toast(t("Pick a time to pause until."), {err: true});
-      delete pauseDraft[cid];
+      delete pauseDraft[cid]; delete pauseCustom[cid];
       if (value === OPEN) {
         const ch = state.chargers.find(x => x.id === cid), mins = rateMode(ch) ? 0 : state.failsafe.lease_minutes;
         return done(await run(btn, {ok: t("Paused until you resume") + (mins > 0 ? t(" (or within {m} min if the Pi stops)", {m: mins}) : ""),
@@ -2009,7 +2051,7 @@ box.addEventListener("click", async e => {
         .then(ok => ok && api(base + "/safety-check", {}).then(poll)).catch(() => {});
     }
     case "config": return openConfig(cid);
-    case "goal": return openGoal(cid);
+    case "goal": return openGoal(cid, btn.dataset.to);
     case "goal-clear": {
       // Undo sets what was left of it again.
       const g = c?.goal, level = goalLevel(c);
@@ -2027,7 +2069,7 @@ box.addEventListener("click", async e => {
 box.addEventListener("keydown", e => {
   if (e.key === "Escape" && e.target.closest(".editor")) {
     const cid = e.target.closest("[data-key^='charger-']").dataset.key.slice(8);
-    delete editing[cid]; delete draftLimit[cid]; delete pauseDraft[cid]; render();
+    delete editing[cid]; delete draftLimit[cid]; delete pauseDraft[cid]; delete pauseCustom[cid]; render();
   }
 });
 
@@ -2064,6 +2106,8 @@ function goalLevel(c) {
 function goalOutlook(c) {
   const g = c.goal;
   if (!g || g.reached) return null;
+  if (!c.online) return {waiting: "offline"};
+  if (c.disabled || c.connectors.some(k => ["Faulted", "Unavailable"].includes(k.status))) return {waiting: "fault"};
   const left = Math.max(0, g.add_wh - g.done_wh) / 1000, kw = (g.watts || goalWatts(c)) / 1000;
   const held = c.limit_a === 0 && c.pause_reason !== "tariff";
   if (held && !c.pause_until) return {waiting: "paused"};
@@ -2084,30 +2128,49 @@ function renderGoal(c) {
   const progress = byPct ? t("now ≈ {pct} %", {pct: Math.round(level)}) : t("{done} of {total} since it was set", {done: fmtKWh(g.done_wh), total: fmtKWh(g.add_wh)});
   const o = goalOutlook(c);
   let line, warn = false;
-  if (g.reached) line = t("Reached at {time}. Charging is paused until you unplug the car or resume.", {time: fmtClock(g.reached)});
+  if (g.reached) line = t("Reached at {time}.", {time: fmtClock(g.reached)});
   else if (o.waiting === "car") line = t("It starts counting when the car is plugged in.");
   else if (o.waiting === "paused") line = t("Paused: the goal waits until you resume.");
+  else if (o.waiting === "offline") { warn = true; line = t("The charger isn't responding, so there's no estimate. ") +
+    (g.by ? `<b>${t("It may not be ready by {time}.", {time: fmtClock(g.by)})}</b>` : ""); }
+  else if (o.waiting === "fault") { warn = true; line = `<b>${t("Not charging: the charger has a problem.")}</b>` +
+    (g.by ? " " + t("It won't be ready by {time} like this.", {time: fmtClock(g.by)}) : ""); }
   else if (o.late) {
     warn = true;
     const got = byPct && g.meta.from_pct != null ? t("about {pct} %", {pct: Math.round(g.meta.from_pct + o.got * EFF / 1000 / cap * 100)}) : t("about {kwh}", {kwh: fmtKWh(o.got)});
     line = `<b>${t("Not by {time}: {got} by then", {time: fmtClock(o.by), got})}</b>`;
   } else if (!o.finish) line = t("No charging in the next two days, so no finish time yet.");
   else line = `<b>${t("Done at about {time}", {time: fmtClock(o.finish)})}</b>` + (o.by ? " · " + t("in time for {time}", {time: fmtClock(o.by)}) : "");
-  if (!g.reached && g.high_rate) line += " " + t("The low rate alone isn't enough, so it also charges at the high rate.");
+  if (!g.reached && g.high_rate && !o.waiting) line += " " + t("The low rate alone isn't enough, so it also charges at the high rate.");
+  if (stale && !g.reached && !o.waiting) line = t("If it's still charging like this, ") + unbold(line);
+  // F12: the moon means "tonight"; a daytime finish gets a clock, a reached goal a check.
+  const end = o?.finish || o?.by, night = end ? (end.getHours() >= 18 || end.getHours() < state.display.morning_hour + 1) : evening();
+  const glyph = g.reached ? ICONS.ok : warn ? ICONS.warn : night ? MOON : ICONS.pending;
   return `<div class="goal ${g.reached ? "done" : ""} ${warn ? "late" : ""}" data-key="goal">
-    <div class="goal-top"><b>${title}</b><span>${progress}</span></div>
+    <div class="goal-top">${byPct ? `<b>${progress}</b><span>${title}</span>` : `<b>${title}</b><span>${progress}</span>`}</div>
     ${byPct
       ? `<div class="bar scale" role="progressbar" aria-label="${esc(title)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(level)}"
            aria-valuetext="${t("{pct} % of {to} %", {pct: Math.round(level), to: g.meta.to_pct})}"><i style="width:${level.toFixed(1)}%"></i><b class="tick" style="left:${g.meta.to_pct}%"></b></div>`
       : `<div class="bar" role="progressbar" aria-label="${esc(title)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><i style="width:${pct.toFixed(1)}%"></i></div>`}
-    <p class="outlook"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${MOON}</svg><span>${line}</span></p>
-    <div class="row-actions"><button data-act="goal" data-cid="${id}" ${c.online ? "" : "disabled"}>${t("Change goal…")}</button>
-      <button class="quiet danger" data-act="goal-clear" data-cid="${id}" ${c.online ? "" : "disabled"}>${t("Remove goal")}</button></div>
+    <p class="outlook"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${glyph}</svg><span>${line}</span></p>
+    ${g.reached
+      // F4: a reached goal offers the next step, not changing a finished goal
+      ? (byPct && g.meta.to_pct < 100 ? `<div class="row-actions"><button data-act="goal" data-cid="${id}" data-to="100" ${c.online ? "" : "disabled"}>${t("Charge to 100 %…")}</button></div>` : "")
+      : `<div class="row-actions"><button data-act="goal" data-cid="${id}" ${c.online ? "" : "disabled"}>${t("Change goal…")}</button>
+      <button class="quiet danger" data-act="goal-clear" data-cid="${id}" ${c.online ? "" : "disabled"}>${t("Remove goal")}</button></div>`}
   </div>`;
 }
 
-let goalDraft = null;
-function openGoal(cid) {
+let goalDraft = null;      // the history day tapped, shown under the bars
+document.addEventListener("click", e => {
+  const bars = e.target.closest?.(".bars");
+  if (!bars) return;
+  const r = bars.getBoundingClientRect(), list = [...bars.children];
+  const i = Math.min(list.length - 1, Math.max(0, Math.floor((e.clientX - r.left - 18) / ((r.width - 36) / list.length))));
+  barPick = list[i]?.dataset.day === barPick ? null : list[i]?.dataset.day;
+  renderHistory();
+});
+function openGoal(cid, to) {
   const c = findCharger(cid), g = c.goal, cap = state.display.battery_kwh;
   const last = lastGoal(c);                 // the last goal set (on any phone): most nights are the same
   const level = goalLevel(c);
@@ -2116,6 +2179,7 @@ function openGoal(cid) {
                from: g && level != null ? Math.round(level) : 30, to: g?.meta?.to_pct ?? last.to ?? 80,
                kwh: g && g.meta?.to_pct == null ? Math.max(0.5, Math.round((g.add_wh - g.done_wh) / 100) / 10) : last.kwh ?? 10,
                by: g ? (g.by ? hhmm(new Date(g.by)) : "") : last.by !== undefined ? last.by : hhmm(morningTime())};
+  if (to) Object.assign(goalDraft, {mode: "pct", to: +to, editing: false, from: level != null ? Math.round(level) : goalDraft.from});
   renderGoalForm();
   $("#goal-dlg").showModal();
   $("#goal-form [data-g=from], #goal-form [data-g=kwh]")?.select();
@@ -2229,7 +2293,7 @@ function sessionRow(s, live) {
   const running = !s.stop_ts, wh = running ? live[s.id] : s.energy_wh;
   const cost = running ? null : s.cost;
   return `<li><button class="rowbtn" data-act="session" data-tx="${s.id}">
-    <span class="rb-main"><span class="rb-title">${fmtWhen(s.start_ts)}</span>
+    <span class="rb-main"><span class="rb-title">${new Date(s.start_ts).toDateString() === new Date().toDateString() ? t("Today {time}", {time: fmtClock(s.start_ts)}) : fmtWhen(s.start_ts)}</span>
       <span class="rb-sub">${fmtDur(s.start_ts, s.stop_ts)} · ${running ? `<span class="live">${t("In progress")}</span>` : resultText(s)}</span></span>
     <span class="rb-end"><b>${wh != null ? fmtKWh(wh) : "–"}</b>${cost != null ? fmtMoney(cost, s.currency || "") : ""}</span>${icon("down")}</button></li>`;
 }
@@ -2256,8 +2320,9 @@ function renderHistory() {
       ${month.priced ? `<div><dd>${fmtMoney(month.cost, month.currency || "")}</dd><dt>${t("cost")}</dt></div>` : ""}
       <div><dd>${month.n}</dd><dt>${tn(month.n, "session").split("\u00a0")[1]}</dt></div></dl>
     <div class="bars" role="img" aria-label="${t("Energy per day over the last 31 days: {n} days with charging, at most {kwh}", {n: days.filter(d => d.wh).length, kwh: fmtKWh(peak)})}">${days.map(d =>
-      `<i class="${d.wh ? "" : "zero"}" style="height:${d.wh ? Math.max(4, d.wh / peak * 100).toFixed(0) : 3}%" title="${esc(d.day)}: ${fmtKWh(d.wh)}"></i>`).join("")}</div>
-    <div class="bars-axis" aria-hidden="true"><span>${days.length ? new Date(days[0].day).toLocaleDateString(locale(), {day: "numeric", month: "short"}) : ""}</span><span>${t("most in a day: {kwh}", {kwh: fmtKWh(peak)})}</span><span>${t("today")}</span></div>` : "";
+      `<i class="${d.wh ? "" : "zero"} ${d.day.endsWith("-01") ? "m1" : ""} ${barPick === d.day ? "pick" : ""}" data-day="${esc(d.day)}" style="height:${d.wh ? Math.max(4, d.wh / peak * 100).toFixed(0) : 3}%" title="${esc(d.day)}: ${fmtKWh(d.wh)}"></i>`).join("")}</div>
+    <div class="bars-axis" aria-hidden="true"><span>${days.length ? new Date(days[0].day).toLocaleDateString(locale(), {day: "numeric", month: "short"}) : ""}</span><span>${(() => { const d = barPick && days.find(x => x.day === barPick);
+      return d ? `${new Date(d.day).toLocaleDateString(locale(), {day: "numeric", month: "short"})}: ${fmtKWh(d.wh || 0)}` : t("tap a day · most {kwh}", {kwh: fmtKWh(peak)}); })()}</span><span>${t("today")}</span></div>` : "";
   const list = state.sessions.length ? `<ul class="rows">${state.sessions.slice(0, 5).map(s => sessionRow(s, live)).join("")}</ul>`
     : `<p class="muted" style="margin:0;padding:8px 18px">${t("No sessions yet.")}</p>`;
   morph(el, head + summary + list + (state.sessions.length ? `<div class="links">
