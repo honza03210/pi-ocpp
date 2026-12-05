@@ -58,6 +58,15 @@ class ListenerTests(SimTestCase):
         self.sockets.append(ws)
         await eventually(lambda: CID in self.cs.chargers, what="charger registered over wss")
 
+    async def test_a_charger_that_never_answers_pings_stays_connected(self):
+        free = await self.free_port()
+        await self.listen(ocpp_port=0, ocpp_extra_ports=[free])
+        ws = await connect(f"ws://127.0.0.1:{free}/{CID}", subprotocols=["ocpp1.6"])
+        self.sockets.append(ws)
+        await eventually(lambda: CID in self.cs.chargers, what="registered")
+        server_side = next(iter(self.cs.chargers.values()))._connection
+        self.assertIsNone(server_side.ping_timeout)
+
     async def test_a_missing_certificate_only_turns_wss_off(self):
         ports = await self.listen(ocpp_port=0, ocpp_tls_ports=[await self.free_port()],
                                   tls_cert="/nonexistent/cert.pem", tls_key=self.key)

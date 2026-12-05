@@ -692,7 +692,11 @@ async def start_ocpp(cs: "CentralSystem", cfg: Config) -> list:
     """The OCPP listeners: ws:// on OCPP_PORT and OCPP_EXTRA_PORTS, wss:// on
     OCPP_TLS_PORTS. A listener that can't start (port taken, no permission for a
     port below 1024) is logged and skipped, except the main one."""
-    kw = dict(select_subprotocol=cs.select_subprotocol, process_request=cs.process_request)
+    # Pings, but no closing for a missing pong: some chargers (the evpartner
+    # e-Vision) never answer WebSocket pings, and the library's default would drop
+    # them 40 s after every connect. The pings still keep the Wi-Fi link busy.
+    kw = dict(select_subprotocol=cs.select_subprotocol, process_request=cs.process_request,
+              ping_interval=20, ping_timeout=None)
     servers = [await serve(cs.handle_charger, cfg.ocpp_host, cfg.ocpp_port, **kw)]
     log.info("OCPP endpoint: ws://<this-host>:%d/<charger-id>", cfg.ocpp_port)
     extra = [(port, None) for port in cfg.ocpp_extra_ports if port != cfg.ocpp_port]
