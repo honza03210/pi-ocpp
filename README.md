@@ -105,7 +105,8 @@ back to plain full-power charging. Four parts make this work:
 | **Phone alert** (`HEALTHCHECK_URL`) | You get a notification within a few minutes |
 | **Watchdogs** (installed by `install.sh`) | A frozen app is restarted, and a frozen Pi is rebooted |
 
-The **Overnight safety** panel on each charger shows the state of all of these. It
+The overnight safety line on each charger (below the limit) sums these up, e.g. "Charges
+even if the Pi dies · 2 suggestions"; tap it for the details. It
 reads the charger's configuration when the charger connects and offers one-click fixes
 where it can (for example turning on a `FreeVendActive`-style key). Autostart keys
 aren't part of the OCPP standard, so if the panel says it couldn't tell, find the
@@ -119,7 +120,7 @@ own maximum. When the Pi comes back, it re-applies your limit.
 ### Test it once with your real charger (10 minutes)
 
 1. Set `LIMIT_LEASE_MINUTES=5` in `/etc/ocpp-server.env` and restart the service.
-2. Plug in the car, let it charge, then press **Pause (0 A)**. Charging should stop.
+2. Plug in the car, let it charge, then press **Pause charging**. Charging should stop.
 3. Simulate a dead Pi: `sudo systemctl stop ocpp-server`.
 4. Within about 5 minutes the car should start charging again at full power. If it
    doesn't, your charger ignores `validTo`: a pause or limit then stays on until the
@@ -149,13 +150,13 @@ Two things aren't covered by the failsafe:
 
 - **Disable charger** is stored on the charger and doesn't expire. If the Pi dies
   while the charger is disabled, it won't charge. To stop charging for a while, use
-  **Pause (0 A)**, which does expire.
+  **Pause charging**, which does expire.
 - **RFID cards** while the Pi is down: the charger accepts any card only if
   `AllowOfflineTxForUnknownId` is on. Otherwise only cards it has seen recently work
   (with `LocalAuthorizeOffline` and its authorization cache), or none. The panel shows
   which applies. With free vend / autostart on, this doesn't matter.
 
-If renewing a limit fails, the server retries every 30 s. The Overnight safety panel
+If renewing a limit fails, the server retries every 30 s. The overnight safety panel
 shows the error, and once the lease on the charger has run out, the health check
 reports a failure.
 
@@ -197,7 +198,7 @@ pointing at the Pi's local IP.
 
 ## How the current limit works
 
-"Apply limit" sends a `SetChargingProfile` with a `TxDefaultProfile` (profile id 1,
+"Set limit" sends a `SetChargingProfile` with a `TxDefaultProfile` (profile id 1,
 stack level 0) on connector 0. If the charger refuses that, it sends the profile to each
 connector separately, so none is left unlimited. The
 limit is saved and re-sent when the charger reboots. "Remove limit" clears that profile,
