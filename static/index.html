@@ -57,7 +57,13 @@
   /* Last known, greyed: the colours step down to the muted ones, which still read at AA. */
   body.stale #chargers, body.stale #history, body.stale #settings { filter: grayscale(1); pointer-events: none;
     --text: var(--muted); --accent: var(--muted); --accent-ink: var(--muted); --ok: var(--muted); color: var(--text); }
-  #chargers { display: grid; gap: 14px; }
+  #chargers { display: grid; gap: 14px; align-content: start; }
+  @media (min-width: 1100px) {
+    header.top { max-width: 1180px; }
+    main { max-width: 1180px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+    main > #stale { grid-column: 1 / -1; }
+    main > #chargers { grid-row: span 3; }
+  }
 
   .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
           box-shadow: var(--shadow); }
@@ -173,8 +179,11 @@
   li.bad > svg { color: var(--bad); } li.pending > svg, li.dismissed > svg { color: var(--muted); }
   li.dismissed > div { color: var(--muted); }
   .how { color: var(--muted); margin-top: 2px; }
+  .how a { display: inline-block; padding: 12px 4px; margin: -12px -4px; }
   .how code { font-size: 13px; background: var(--sunk); padding: 1px 5px; border-radius: 5px; }
-  li button.quiet { padding: 4px 8px; margin-left: -8px; font-size: 14px; }
+  li button.quiet { padding: 4px 10px; margin-left: -10px; font-size: 14px; }
+  .li-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+  .li-acts + .li-acts { margin-top: 0; }
   details.more > summary { color: var(--muted); font-weight: 550; }
   .group { margin-top: 16px; }
   .group h4 { margin-bottom: 8px; }
@@ -230,7 +239,7 @@
   .tar-times input[type=time] { flex: 1 1 0; min-width: 0; padding-inline: 8px; }
   .tar-times button { flex: none; width: 44px; padding: 0; display: inline-grid; place-items: center; }
   .tar-days { display: flex; gap: 4px; }
-  .tar-days button.chip { flex: 1 1 0; min-width: 0; min-height: 40px; padding: 0 2px; font-size: 14px; }
+  .tar-days button.chip { flex: 1 1 0; min-width: 0; min-height: 44px; padding: 0 2px; font-size: 14px; }
   .tar-prices { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
   .tar-prices label { display: grid; gap: 4px; font-size: 14px; font-weight: 550; }
   .form-error { color: var(--bad); font-weight: 550; margin: 12px 0 0; }
@@ -255,6 +264,14 @@
   ol.log { list-style: none; margin: 0; padding: 0; font-size: 14px; }
   ol.log li { border-bottom: 1px solid var(--line); }
   .dlg-head button { white-space: nowrap; }
+  .dlg-head .icon-btn { width: 44px; padding: 0; display: inline-grid; place-items: center; margin-right: -8px; }
+  .dlg-head .icon-btn svg { width: 20px; height: 20px; }
+  /* On a phone a dialog is a sheet from the bottom: its buttons are where the thumb is. */
+  @media (max-width: 560px) {
+    dialog:not(.ask) { width: 100vw; max-width: 100vw; max-height: 92vh; margin: auto 0 0; border-radius: var(--radius) var(--radius) 0 0;
+                       padding-bottom: env(safe-area-inset-bottom); }
+    dialog:not(.ask) .row-actions > button.primary { flex: 1 1 auto; }
+  }
   .log-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
   ol.log summary { display: grid; grid-template-columns: 4.6em 4.4em 1fr auto; min-height: 44px; font-weight: 500; gap: 8px; }
   ol.log summary > span:nth-child(3) { overflow-wrap: anywhere; }
@@ -280,6 +297,9 @@
   .bar { height: 8px; border-radius: 999px; background: var(--line); margin: 8px 0 6px; overflow: hidden; }
   .bar i { display: block; height: 100%; background: var(--accent); border-radius: inherit; transition: width .4s; }
   .goal.done .bar i { background: var(--ok); }
+  .goal.late { background: var(--warn-soft); }
+  .goal.late b { color: var(--warn); }
+  .draft.warn b { color: var(--warn); }
   .goal p { margin: 0; font-size: 14px; color: var(--muted); }
   .goal .row-actions { margin-top: 10px; }
   .goal-cta { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 8px; }
@@ -296,14 +316,16 @@
   .rowbtn .rb-end { color: var(--muted); font-size: 14px; white-space: nowrap; text-align: right; }
   .rowbtn .rb-end b { color: var(--text); font-weight: 600; display: block; }
   .rowbtn > svg { color: var(--muted); transform: rotate(-90deg); }
-  .month { display: flex; gap: 20px; flex-wrap: wrap; padding: 4px 18px 0; }
+  a.rowbtn { color: inherit; text-decoration: none; }
+  .rowbtn.dl > svg { transform: none; }
+  .month { display: flex; gap: 8px 18px; flex-wrap: wrap; padding: 4px 18px 0; margin: 0; }
   .month div { display: grid; }
   .month dt { font-size: 12px; color: var(--muted); order: 2; }
-  .month dd { margin: 0; font-size: 20px; font-weight: 650; }
+  .month dd { margin: 0; font-size: 19px; font-weight: 650; }
   .bars { display: flex; align-items: flex-end; gap: 2px; height: 56px; padding: 10px 18px 0; }
   .bars i { flex: 1; min-height: 2px; border-radius: 2px 2px 0 0; background: var(--accent); opacity: .85; }
   .bars i.zero { background: var(--line); }
-  .bars-axis { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); padding: 2px 18px 8px; }
+  .bars-axis { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); padding: 2px 18px 8px; }
   .links { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 18px 16px; }
   a.button { display: inline-flex; align-items: center; min-height: 44px; padding: 9px 16px; border: 1px solid var(--line);
              border-radius: var(--r-sm); color: var(--text); text-decoration: none; font-weight: 550; background: var(--surface); }
@@ -322,6 +344,7 @@
   ul.plain > li { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
   ul.plain > li > div { flex: 1; min-width: 0; }
   ul.plain .muted { font-size: 13px; }
+  h3.sub-h { font-size: 13px; font-weight: 600; color: var(--muted); margin: 18px 0 0; }
   .mbars { display: grid; gap: 6px; margin: 8px 0 0; }
   .mbar { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 4px 10px; font-size: 14px; padding-bottom: 6px; }
   .mbar .track { grid-row: 2; grid-column: 1 / -1; }
@@ -330,7 +353,7 @@
   .legend { display: flex; gap: 14px; font-size: 13px; color: var(--muted); margin-top: 8px; }
   .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
   .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 3px; gap: 2px; }
-  .seg button { border: 0; border-radius: 999px; min-height: 38px; padding: 4px 14px; }
+  .seg button { border: 0; border-radius: 999px; min-height: 44px; padding: 4px 16px; }
   .seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
 
   /* Toasts */
@@ -363,7 +386,7 @@
 <div id="announce" class="sr-only" aria-live="polite"></div>
 
 <dialog id="cfg-dlg" aria-labelledby="cfg-h">
-  <div class="dlg-head"><h2 id="cfg-h" data-i18n>Charger configuration</h2><button data-close data-i18n>Close</button></div>
+  <div class="dlg-head"><h2 id="cfg-h" data-i18n>Charger configuration</h2><button data-close class="quiet icon-btn" data-i18n-label="Close" aria-label="Close"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <div class="dlg-body">
     <p data-i18n>Settings stored in the charger. The ones that matter when the Pi is down come first. Saving sends the change straight to the charger.</p>
     <input id="cfg-filter" type="search" placeholder="Filter settings…" aria-label="Filter settings">
@@ -372,7 +395,7 @@
 </dialog>
 
 <dialog id="log-dlg" aria-labelledby="log-h">
-  <div class="dlg-head"><h2 id="log-h" data-i18n>Charger messages</h2><button data-close data-i18n>Close</button></div>
+  <div class="dlg-head"><h2 id="log-h" data-i18n>Charger messages</h2><button data-close class="quiet icon-btn" data-i18n-label="Close" aria-label="Close"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <div class="dlg-body">
     <p data-i18n>What the charger and the Pi said to each other (OCPP), newest at the bottom. Open a message to see what it carried.</p>
     <div class="log-tools">
@@ -395,28 +418,28 @@
 </dialog>
 
 <dialog id="ntf-dlg" class="tariff" aria-labelledby="ntf-h">
-  <div class="dlg-head"><h2 id="ntf-h" data-i18n>Notifications</h2><button data-close data-i18n>Close</button></div>
+  <div class="dlg-head"><h2 id="ntf-h" data-i18n>Notifications</h2><button data-close class="quiet icon-btn" data-i18n-label="Close" aria-label="Close"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <form class="dlg-body" id="ntf-form" novalidate></form>
 </dialog>
 <dialog id="tar-dlg" class="tariff" aria-labelledby="tar-h">
-  <div class="dlg-head"><h2 id="tar-h" data-i18n>Tariff</h2><button data-close data-i18n>Close</button></div>
+  <div class="dlg-head"><h2 id="tar-h" data-i18n>Tariff</h2><button data-close class="quiet icon-btn" data-i18n-label="Close" aria-label="Close"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <form class="dlg-body" id="tar-form" novalidate></form>
 </dialog>
 
 <dialog id="goal-dlg" class="tariff" aria-labelledby="goal-h">
-  <div class="dlg-head"><h2 id="goal-h" data-i18n>Charging goal</h2><button data-close data-i18n>Close</button></div>
+  <div class="dlg-head"><h2 id="goal-h" data-i18n>Charging goal</h2><button data-close class="quiet icon-btn" data-i18n-label="Close" aria-label="Close"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <form class="dlg-body" id="goal-form" novalidate></form>
 </dialog>
 <dialog id="car-dlg" class="tariff" aria-labelledby="car-h">
-  <div class="dlg-head"><h2 id="car-h" data-i18n>Car</h2><button data-close data-i18n>Close</button></div>
+  <div class="dlg-head"><h2 id="car-h" data-i18n>Car</h2><button data-close class="quiet icon-btn" data-i18n-label="Close" aria-label="Close"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <form class="dlg-body" id="car-form" novalidate></form>
 </dialog>
 <dialog id="acc-dlg" class="tariff" aria-labelledby="acc-h">
-  <div class="dlg-head"><h2 id="acc-h" data-i18n>Accounts</h2><button data-close data-i18n>Close</button></div>
+  <div class="dlg-head"><h2 id="acc-h" data-i18n>Accounts</h2><button data-close class="quiet icon-btn" data-i18n-label="Close" aria-label="Close"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <div class="dlg-body" id="acc-body"></div>
 </dialog>
 <dialog id="info-dlg" aria-labelledby="info-h">
-  <div class="dlg-head"><h2 id="info-h"></h2><button data-close data-i18n>Close</button></div>
+  <div class="dlg-head"><h2 id="info-h"></h2><button data-close class="quiet icon-btn" data-i18n-label="Close" aria-label="Close"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <div class="dlg-body" id="info-body"></div>
 </dialog>
 
@@ -450,6 +473,7 @@ const PLURALS = {
   suggestion: [["suggestion", "suggestions"], ["doporučení", "doporučení", "doporučení"]],
   "security tip": [["security tip", "security tips"], ["bezpečnostní tip", "bezpečnostní tipy", "bezpečnostních tipů"]],
   "more suggestion": [["more suggestion", "more suggestions"], ["další doporučení", "další doporučení", "dalších doporučení"]],
+  session: [["session", "sessions"], ["nabíjení", "nabíjení", "nabíjení"]],
   "check passes": [["check passes", "checks pass"], ["kontrola v pořádku", "kontroly v pořádku", "kontrol v pořádku"]],
   message: [["message", "messages"], ["zpráva", "zprávy", "zpráv"]],
   amp: [["amp", "amps"], ["ampér", "ampéry", "ampérů"]],
@@ -574,7 +598,7 @@ const CS = {
   // status block
   "This session": "Toto nabíjení", "Running for": "Nabíjí už", "Plugged in for": "Připojeno už", "Current": "Proud",
   "{a} A on {n} phases": "{a} A na {n} fázích", "Current per phase": "Proud na fázích", "Battery": "Baterie",
-  "Stop session": "Ukončit nabíjení", "To hold off charging for a while, use Pause.": "Chcete-li nabíjení jen na chvíli odložit, použijte Pauzu.",
+  "Stop session": "Ukončit nabíjení",
   "Start charging": "Spustit nabíjení", "Enable charger": "Zapnout nabíječku",
   "The charger will be disabled when this session ends, and then won't charge even if the Pi dies.":
     "Nabíječka se po skončení tohoto nabíjení vypne a pak nebude nabíjet, ani když Pi vypadne.",
@@ -820,7 +844,7 @@ const CS = {
   "Charge now (high rate)": "Nabíjet hned (vysoký tarif)",
   "Charging now, at the high rate. It waits for the low rate again from the next high-rate period.":
     "Nabíjí hned, ve vysokém tarifu. Na nízký tarif zase počká od příštího vysokého tarifu.",
-  "Rate": "Tarif", "low until {time}": "nízký do {time}", "high until {time}": "vysoký do {time}",
+  "Rate": "Tarif", "Low until {time}": "Nízký do {time}", "High until {time}": "Vysoký do {time}",
   "Cost so far": "Cena zatím", "Cost": "Cena",
   // configuration
   "Couldn't load the configuration: {err}": "Nastavení se nepodařilo načíst: {err}", "No setting matches.": "Žádné nastavení neodpovídá.",
@@ -844,13 +868,13 @@ const CS = {
   "Charging goal…": "Cíl nabíjení…", "Paused: the goal is reached": "Pozastaveno: cíl je splněn",
   "troubleshooting, restart, disable": "potíže, restart, vypnutí", "Connection history…": "Historie připojení…",
   "Connection over the last 24 hours: {x}": "Připojení za posledních 24 hodin: {x}",
-  "Goal removed": "Cíl zrušen", "Couldn't remove the goal": "Cíl se nepodařilo zrušit",
+  "Goal removed": "Cíl odebrán", "Couldn't remove the goal": "Cíl se nepodařilo odebrat",
   "Power during the session, up to {kw}": "Výkon během nabíjení, nejvýš {kw}", "peak {kw}": "max. {kw}",
   "Goal: {pct} %": "Cíl: {pct} %", "Goal: +{kwh}": "Cíl: +{kwh}",
   "Reached at {time}. Charging is paused until you unplug the car or resume.": "Splněno v {time}. Nabíjení je pozastavené, dokud auto neodpojíte nebo nabíjení neobnovíte.",
   "The low-rate hours before {time} aren't enough, so it also charges at the high rate.": "Hodiny nízkého tarifu do {time} nestačí, proto nabíjí i ve vysokém tarifu.",
   "Wanted by {time}. ": "Hotovo do {time}. ", "About {dur} of charging left.": "Zbývá asi {dur} nabíjení.", " At the low rate.": " V nízkém tarifu.",
-  "≈ {pct} % now": "teď ≈ {pct} %", "Change goal…": "Změnit cíl…", "Remove goal": "Zrušit cíl",
+  "≈ {pct} % now": "teď ≈ {pct} %", "Change goal…": "Změnit cíl…", "Remove goal": "Odebrat cíl",
   "Adds about {kwh} from the wall: about {dur} at {kw}.": "Ze sítě asi {kwh}: asi {dur} při {kw}.",
   "Charging pauses when the goal is reached. Unplugging the car ends the goal.": "Po splnění cíle se nabíjení pozastaví. Odpojením auta cíl skončí.",
   "Goal type": "Druh cíle", "Battery level": "Stav baterie", "Battery now (%)": "Baterie teď (%)", "Charge to": "Nabít na",
@@ -893,6 +917,32 @@ const CS = {
   "Save account": "Uložit účet", "Account {name} saved": "Účet {name} uložen", "Remove the account {name}?": "Odebrat účet {name}?",
   "Remove": "Odebrat", "Phones signed in with it lose access at once.": "Telefony přihlášené tímto účtem okamžitě ztratí přístup.",
   "Account {name} removed": "Účet {name} odebrán",
+  // critique round 1
+  "Goal reached at about {time}": "Cíl splněn asi v {time}", "By {time}: about {pct} %, short of the goal": "Do {time}: asi {pct} %, cíl se nestihne",
+  "By {time}: about {kwh} of the goal's {total}": "Do {time}: asi {kwh} z cíle {total}",
+  "Limited to {a} A (about {kw})": "Omezeno na {a} A (asi {kw})", "Security (for whoever set up the Pi)": "Zabezpečení (pro toho, kdo Pi nastavoval)",
+  "Undo": "Vrátit", "now ≈ {pct} %": "teď ≈ {pct} %", "{done} of {total} since it was set": "{done} z {total} od nastavení",
+  "It starts counting when the car is plugged in.": "Začne se počítat, až připojíte auto.",
+  "Paused: the goal waits until you resume.": "Pozastaveno: cíl čeká, až nabíjení obnovíte.",
+  "about {pct} %": "asi {pct} %", "about {kwh}": "asi {kwh}", "Not by {time}: {got} by then": "Do {time} se nestihne: do té doby {got}",
+  "No charging in the next two days, so no finish time yet.": "V příštích dvou dnech se nenabíjí, takže konec zatím nejde odhadnout.",
+  "Done at about {time}": "Hotovo asi v {time}", "in time for {time}": "stihne se do {time}",
+  "The low rate alone isn't enough, so it also charges at the high rate.": "Samotný nízký tarif nestačí, proto nabíjí i ve vysokém.",
+  "{kwh} from the wall, {dur} at {kw}": "{kwh} ze sítě, {dur} při {kw}",
+  "The low-rate hours before then aren't enough, so it also charges at the high rate.": "Hodiny nízkého tarifu do té doby nestačí, proto nabije i ve vysokém.",
+  "No car is plugged in: the goal starts when you plug it in.": "Auto není připojené: cíl začne platit, až ho připojíte.",
+  "With a deadline": "S termínem", "Deadline": "Termín",
+  "It charges as soon as it can; the page tells you if it won't make it.": "Nabíjí, jak nejdřív může; stránka řekne, pokud se to nestihne.",
+  "this month": "tento měsíc", "cost of finished sessions": "cena dokončených", "charged": "nabito",
+  "Energy per day over the last 31 days: {n} days with charging, at most {kwh}": "Energie po dnech za posledních 31 dní: {n} dní s nabíjením, nejvíc {kwh}",
+  "most in a day: {kwh}": "nejvíc za den: {kwh}", "All sessions and months…": "Všechna nabíjení a měsíce…",
+  "every change made here, and by whom": "každá změna provedená tady, a kdo ji udělal", "Download": "Stáhnout",
+  "The latest {n}. The export has all of them.": "Posledních {n}. Export obsahuje všechna.",
+  "Outages": "Výpadky", "Offline for {dur}": "Offline {dur}", "Offline since then": "Od té doby offline", "No outages in the last 7 days.": "Za posledních 7 dní žádný výpadek.",
+  "main account (its password is set on the Pi)": "hlavní účet (heslo se nastavuje na Pi)", "New password…": "Nové heslo…",
+  "New password for {name}": "Nové heslo pro {name}", "Add an account": "Přidat účet", "Change password": "Změnit heslo", "Add account": "Přidat účet",
+  "{name} already has an account": "{name} už účet má",
+  "Saving gives {name} this new password, and their phones have to sign in again.": "Uložením dostane {name} toto nové heslo a jeho telefony se budou muset znovu přihlásit.",
 };
 
 const README = "https://github.com/honza03210/pi-ocpp#";
@@ -985,6 +1035,7 @@ const ICONS = {
   dismissed: '<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>',
   down: '<path d="M6 9l6 6 6-6"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  save: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
 };
 const icon = (name, label = "") =>
   `<svg class="ic" viewBox="0 0 24 24" ${label ? `role="img" aria-label="${label}"` : 'aria-hidden="true"'}>${ICONS[name]}</svg>`;
@@ -1161,6 +1212,21 @@ function chargeSpans(c, from, to) {
   return list.map(([a, b]) => [Math.max(a, +from), Math.min(b, +to)]).filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0]);
 }
 
+// When `hours` of charging starting at `start` are done, charging only when it may (see
+// chargeSpans); null if that isn't within the next two days.
+function finishAt(c, hours, start = new Date(), {anyTime = false} = {}) {
+  const until = new Date(+start + 48 * 36e5);
+  let left = hours * 36e5;
+  for (const [a, b] of anyTime ? [[+start, +until]] : chargeSpans(c, start, until)) {
+    if (left <= b - a) return new Date(a + left);
+    left -= b - a;
+  }
+  return null;
+}
+// Hours it may charge between two times.
+const spanHours = (c, from, to, anyTime = false) => anyTime ? Math.max(0, to - from) / 36e5
+  : chargeSpans(c, from, to).reduce((sum, [a, b]) => sum + b - a, 0) / 36e5;
+
 // ---- the night answer ----------------------------------------------------------------
 // What the car will have by morning: in the evening and at night only, never more than
 // the battery holds. It also answers when the answer is "nothing" (paused into the
@@ -1174,7 +1240,8 @@ const unbold = html => html.replace(/^<b>(\p{L})/u, (_, ch) => "<b>" + ch.toLowe
 const plain = html => html.replace(/<[^>]+>/g, "");
 // Charging at kw from start: the morning outcome, as "<b>answer</b> <muted>detail</muted>".
 function estimate(c, k, kw, start) {
-  const m = k.meter || {}, cap = state.display.battery_kwh, by = morningTime(), morning = fmtClock(by);
+  const g = c.goal && !c.goal.reached ? c.goal : null;
+  const m = k.meter || {}, cap = state.display.battery_kwh, by = g?.by ? new Date(g.by) : morningTime(), morning = fmtClock(by);
   const spans = chargeSpans(c, start, by), hours = spans.reduce((sum, [a, b]) => sum + b - a, 0) / 36e5;
   const at = h => {           // the time when h hours of charging are done
     let left = h * 36e5;
@@ -1182,6 +1249,15 @@ function estimate(c, k, kw, start) {
     return morning;
   };
   if (!hours) return `<b>${t("Nothing more by {time}", {time: morning})}</b> <span class="muted">${t("(no low-rate hours before then)")}</span>`;
+  // With a goal, charging stops at the goal: the answer is when it's reached, or how far it gets.
+  if (g) {
+    const leftKwh = Math.max(0, g.add_wh - g.done_wh) / 1000, rate = `<span class="muted">${t("at {kw}", {kw: fmtKw(kw)})}</span>`;
+    if (leftKwh / kw <= hours) return `<b>${t("Goal reached at about {time}", {time: at(leftKwh / kw)})}</b> ${rate}`;
+    const got = g.done_wh / 1000 + kw * hours;
+    return `<b>${g.meta?.to_pct != null && cap && g.meta.from_pct != null
+      ? t("By {time}: about {pct} %, short of the goal", {time: morning, pct: Math.round(g.meta.from_pct + got * EFF / cap * 100)})
+      : t("By {time}: about {kwh} of the goal's {total}", {time: morning, kwh: fmtKWh(got * 1000), total: fmtKWh(g.add_wh)})}</b> ${rate}`;
+  }
   if (cap && m.soc != null) {
     const toFull = cap * (100 - m.soc) / 100 / kw;
     const rate = `<span class="muted">${t("at {kw}", {kw: fmtKw(kw)})}</span>`;
@@ -1232,21 +1308,17 @@ function renderConnector(c, k, many) {
   const facts = [];
   if (s) {
     facts.push([k.status === "Charging" ? t("Running for") : t("Plugged in for"), fmtDur(s.start)]);
-    const amps = k.status === "Charging" ? phases(m.current_a) : null;
-    if (amps && amps.some(a => a > 0)) facts.push(amps.length > 1 && amps.every(a => a === amps[0])
-      ? [t("Current"), t("{a} A on {n} phases", {a: num(amps[0]), n: amps.length})]
-      : [amps.length > 1 ? t("Current per phase") : t("Current"), amps.map(num).join(" · ") + " A"]);
   }
   if (m.soc != null) facts.push([t("Battery"), Math.round(m.soc) + " %"]);
   // The big number: what this session put in, and what that is for the battery.
   const cap = state.display.battery_kwh, level = goalLevel(c);
   const big = s ? `<div class="big"><strong>${fmtKWh(s.energy_wh)}</strong><span>${t("added")}${
-      level != null ? " · " + t("battery ≈ {pct} %", {pct: Math.round(level)})
+      level != null ? ""        // the goal shows the battery level
       : cap && s.energy_wh > 0 ? " · " + t("≈ +{pct} % of the battery", {pct: Math.round(s.energy_wh * EFF / 1000 / cap * 100)}) : ""}</span></div>
-    ${sparkline(s.samples)}` : "";
+    ${sparkline(s.samples, {maxW: (kwAt(c, state.limits.max_amps) || 0) * 1000})}` : "";
   const T = tariff();
   if (s && T) { const cost = sessionCost(s); if (cost != null) facts.push([t("Cost so far"), fmtMoney(cost, T.currency)]); }
-  if (T?.now && !stale) facts.push([t("Rate"), t(T.now.cheap ? "low until {time}" : "high until {time}", {time: fmtClock(T.now.until)})]);
+  if (T?.now && !stale) facts.push([t("Rate"), t(T.now.cheap ? "Low until {time}" : "High until {time}", {time: fmtClock(T.now.until)})]);
   const err = k.error_code && k.error_code !== "NoError" && k.status !== "Faulted"
     ? `<p class="note bad"><span>${fault(k.error_code, k.info)}</span></p>` : "";
   const id = esc(c.id);
@@ -1254,13 +1326,13 @@ function renderConnector(c, k, many) {
   const stopped = stoppedHere(c, k);
   // Stop ends the session; Pause holds charging off and comes back by itself.
   const action = s
-    ? `<button data-act="stop" data-cid="${id}" data-conn="${k.id}" ${c.online && !stoppingNow ? "" : "disabled"}>${t("Stop session")}</button>
-`
+    ? (c.limit_a !== 0 && !stoppingNow ? `<button data-act="pause-menu" data-cid="${id}" aria-expanded="${editing[c.id] === "pause"}" aria-controls="editor-${id}" ${c.online ? "" : "disabled"}>${t("Pause…")}</button>` : "") +
+      `<button data-act="stop" data-cid="${id}" data-conn="${k.id}" ${c.online && !stoppingNow ? "" : "disabled"}>${t("Stop session")}</button>`
     : stopped ? ""
     : (c.online && !c.disabled && !["Faulted", "Unavailable", "Available"].includes(k.status)
       // Primary only when a car is plugged in; with none, the charger would refuse or wait.
       ? `<button class="${k.status === "Available" ? "" : "primary"}" data-act="start" data-cid="${id}" data-conn="${k.id}">${t("Start charging")}</button>` : "");
-  const goalBtn = !c.goal && c.online && !c.disabled && !stale && (s || GOAL_PLUGGED.includes(k.status))
+  const goalBtn = !c.goal && c.online && !c.disabled && !stale && !["Faulted", "Unavailable"].includes(k.status)
     ? `<button data-act="goal" data-cid="${id}">${t("Charging goal…")}</button>` : "";
   const enable = c.disabled && c.online ? `<button class="primary" data-act="enable" data-cid="${id}">${t("Enable charger")}</button>` : "";
   const pending = c.pending_disable
@@ -1368,7 +1440,8 @@ function renderLimit(c) {
     detail = rate ? t("Charging is stopped. If the Pi stops, it stays stopped until you unplug the car and plug it in again.")
       : mins ? t("If the Pi stops, charging resumes within {m} min.", {m: mins}) : t("This pause doesn't end on its own, even if the Pi stops.");
   } else {
-    now = t("Limited to {a} A", {a: c.limit_a});
+    const kw = kwAt(c, c.limit_a);
+    now = kw ? t("Limited to {a} A (about {kw})", {a: c.limit_a, kw: fmtKw(kw)}) : t("Limited to {a} A", {a: c.limit_a});
     detail = rate ? t("This charger keeps the limit even if the Pi stops.")
       : mins ? t("If the Pi stops, full power returns within {m} min.", {m: mins}) : t("This limit doesn't end on its own, even if the Pi stops.");
   }
@@ -1391,7 +1464,7 @@ function renderLimit(c) {
   const buttons = `<div class="row-actions main">${paused
     ? `<button class="primary" data-act="resume" data-cid="${id}" ${dis}>${c.pause_reason === "tariff" ? t("Charge now (high rate)") : t("Resume at {a} A", {a: resumeAmps(c)})}</button>
        ${toggle("pause-menu", t("Change pause…"), mode === "pause")}${toggle("edit", t("Change limit"), mode === "limit")}`
-    : `${toggle("edit", t("Change limit"), mode === "limit")}${toggle("pause-menu", t("Pause…"), mode === "pause")}`}</div>`;
+    : `${toggle("edit", t("Change limit"), mode === "limit")}${c.connectors.some(k => k.session) ? "" : toggle("pause-menu", t("Pause…"), mode === "pause")}`}</div>`;
 
   let editor = "";
   if (mode === "limit") {
@@ -1498,8 +1571,8 @@ function renderSafety(c) {
     how(env("LIMIT_LEASE_MINUTES") + t(" (60 is a good value)."), "settings-etcocpp-serverenv"));
   const h = fs.health;
   if (!h.configured) add("warn", t("You won't get a phone alert if the Pi goes down"),
-    `<div class="how">${t("Create a free check at an uptime monitor such as healthchecks.io and enter its address in Notifications.")}
-      <button class="quiet" data-act="notify">${t("Notifications…")}</button></div>`, "health");
+    `<div class="how">${t("Create a free check at an uptime monitor such as healthchecks.io and enter its address in Notifications.")}</div>
+      <div class="li-acts"><button data-act="notify">${t("Notifications…")}</button></div>`, "health");
   else if (!h.last_ping) add("pending", t("Uptime monitor not pinged yet"));
   else if (!h.ok) add("warn", t("Uptime monitor ping failing: {err}", {err: esc(h.error || t("the monitor answered with an error"))}));
   else if (h.reported !== "ok") add("warn", t("Uptime monitor alerted: {x}", {x: esc(h.reported)}));
@@ -1522,8 +1595,8 @@ function renderSafety(c) {
   const order = {bad: 0, warn: 1, pending: 2, ok: 3, dismissed: 4};
   rows.sort((a, b) => order[a.level] - order[b.level]);
   const item = r => `<li class="${r.level}">${icon(r.level, labels[r.level])}<div>${r.text}${r.level === "dismissed" ? ` <span class="muted">${t("(set aside)")}</span>` : r.fix}
-      ${r.key && r.level === "warn" ? `<div><button class="quiet" data-act="dismiss" data-item="${r.key}">${t("Not now")}</button></div>` : ""}
-      ${r.level === "dismissed" ? `<div><button class="quiet" data-act="undismiss" data-item="${r.key}">${t("Show again")}</button></div>` : ""}</div></li>`;
+      ${r.key && r.level === "warn" ? `<div class="li-acts"><button class="quiet" data-act="dismiss" data-item="${r.key}">${t("Not now")}</button></div>` : ""}
+      ${r.level === "dismissed" ? `<div class="li-acts"><button class="quiet" data-act="undismiss" data-item="${r.key}">${t("Show again")}</button></div>` : ""}</div></li>`;
   const security = rows.filter(r => r.group === "security");
   // What needs you first; the passing checks fold into one line.
   const todo = rows.filter(r => r.group !== "security" && r.level !== "ok");
@@ -1537,7 +1610,7 @@ function renderSafety(c) {
       <summary>${icon("ok")}<span>${tn(passes.length, "check passes")}</span>${chev}</summary>
       <ul>${passes.map(item).join("")}</ul></details>` : ""}
     <div class="row-actions">${fixes}<button data-act="safety-check" data-cid="${id}" ${c.online ? "" : "disabled"}>${t("Check the charger again")}</button></div>
-    ${security.length ? `<h5>${t("Security")}</h5><ul>${security.map(item).join("")}</ul>` : ""}
+    ${security.length ? `<h5>${t("Security (for whoever set up the Pi)")}</h5><ul>${security.map(item).join("")}</ul>` : ""}
   </details>`;
 }
 
@@ -1643,7 +1716,7 @@ function render() {
 function showAge() {
   if (stale || !lastOk) return;
   const age = (Date.now() - lastOk) / 1000;
-  $("#conn").textContent = age < 10 ? t("Up to date") : age < 90 ? t("Updated {s} s ago", {s: Math.round(age)}) : t("Updated {time}", {time: fmtClock(lastOk)});
+  $("#conn").textContent = age < 10 ? "" : age < 90 ? t("Updated {s} s ago", {s: Math.round(age)}) : t("Updated {time}", {time: fmtClock(lastOk)});
 }
 
 function showStale(e) {
@@ -1898,8 +1971,14 @@ box.addEventListener("click", async e => {
     }
     case "config": return openConfig(cid);
     case "goal": return openGoal(cid);
-    case "goal-clear":
-      return run(btn, {ok: t("Goal removed"), fail: t("Couldn't remove the goal")}, base + "/goal/clear", {});
+    case "goal-clear": {
+      // Undo sets what was left of it again.
+      const g = c?.goal, level = goalLevel(c);
+      const again = g && !g.reached ? {add_wh: Math.max(100, Math.round(g.add_wh - g.done_wh)), by: g.by && new Date(g.by) > new Date() ? g.by : null,
+        meta: g.meta?.to_pct != null && level != null ? {from_pct: Math.round(level), to_pct: g.meta.to_pct} : {}} : null;
+      return run(btn, {ok: t("Goal removed"), fail: t("Couldn't remove the goal")}, base + "/goal/clear", {},
+        again ? {label: t("Undo"), run: () => api(base + "/goal", again).then(poll, e => toast(e.message, {err: true}))} : null);
+    }
     case "connections": return openConnections(cid);
     case "tariff": return openTariff();
     case "notify": return openNotify();
@@ -1915,18 +1994,18 @@ box.addEventListener("keydown", e => {
 
 // ---- the power over a session -------------------------------------------------------
 // A small line of power (kW) from the session's samples: how the charge went, at a glance.
-function sparkline(samples, {big = false} = {}) {
+function sparkline(samples, {big = false, maxW = 0} = {}) {
   const pts = (samples || []).filter(p => p[1] != null).map(([ts, w]) => [Date.parse(ts), w]);
-  if (pts.length < 2) return "";
+  if (pts.length < (big ? 2 : 10)) return "";       // a few minutes in, it's only a flat block
   const t0 = pts[0][0], t1 = pts[pts.length - 1][0], span = Math.max(1, t1 - t0);
-  const peak = Math.max(...pts.map(p => p[1]), 1);
+  const most = Math.max(...pts.map(p => p[1]), 1), peak = Math.max(most, maxW);
   const W = 300, H = big ? 140 : 64;
   const xy = pts.map(([t, w]) => [((t - t0) / span * W).toFixed(1), (H - 2 - w / peak * (H - 6)).toFixed(1)]);
   const line = xy.map(([x, y]) => `${x},${y}`).join(" ");
-  const label = t("Power during the session, up to {kw}", {kw: fmtKW(peak)});
+  const label = t("Power during the session, up to {kw}", {kw: fmtKW(most)});
   return `<div class="${big ? "chart-lg" : ""}"><svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(label)}">
       <polygon class="area" points="0,${H} ${line} ${W},${H}"/><polyline class="line" points="${line}"/></svg>
-    <div class="spark-axis" aria-hidden="true"><span>${fmtClock(t0)}</span><span>${t("peak {kw}", {kw: fmtKW(peak)})}</span><span>${fmtClock(t1)}</span></div></div>`;
+    <div class="spark-axis" aria-hidden="true"><span>${fmtClock(t0)}</span><span>${t("peak {kw}", {kw: fmtKW(most)})}</span><span>${fmtClock(t1)}</span></div></div>`;
 }
 
 // ---- the charging goal --------------------------------------------------------------
@@ -1941,22 +2020,43 @@ function goalLevel(c) {
   if (!g || g.meta?.from_pct == null || !cap) return null;
   return Math.min(100, g.meta.from_pct + g.done_wh * EFF / 1000 / cap * 100);
 }
+// When the goal will be reached: through the hours it may charge, or at any time once the
+// server charges at the high rate too. {finish, by, late, got} (got: Wh by the deadline).
+function goalOutlook(c) {
+  const g = c.goal;
+  if (!g || g.reached) return null;
+  const left = Math.max(0, g.add_wh - g.done_wh) / 1000, kw = (g.watts || goalWatts(c)) / 1000;
+  const held = c.limit_a === 0 && c.pause_reason !== "tariff";
+  if (held && !c.pause_until) return {waiting: "paused"};
+  if (!c.connectors.some(k => k.session || GOAL_PLUGGED.includes(k.status))) return {waiting: "car"};
+  const start = held ? new Date(c.pause_until) : new Date(), anyTime = !!g.high_rate;
+  const finish = finishAt(c, left / kw, start, {anyTime});
+  const by = g.by ? new Date(g.by) : null;
+  const late = by && (!finish || finish > by);
+  return {finish, by, late, got: late ? g.done_wh + spanHours(c, start, by, anyTime) * kw * 1000 : null};
+}
 function renderGoal(c) {
   const g = c.goal, id = esc(c.id);
   if (!g) return "";
-  const pct = Math.min(100, g.done_wh / g.add_wh * 100), left = Math.max(0, g.add_wh - g.done_wh);
+  const pct = Math.min(100, g.done_wh / g.add_wh * 100), level = goalLevel(c), cap = state.display.battery_kwh;
+  const byPct = g.meta?.to_pct != null && level != null;
   const title = g.meta?.to_pct != null ? t("Goal: {pct} %", {pct: g.meta.to_pct}) : t("Goal: +{kwh}", {kwh: fmtKWh(g.add_wh)});
-  const level = goalLevel(c);
-  let line;
+  // Progress in the goal's own terms: the battery level, or the energy since the goal was set.
+  const progress = byPct ? t("now ≈ {pct} %", {pct: Math.round(level)}) : t("{done} of {total} since it was set", {done: fmtKWh(g.done_wh), total: fmtKWh(g.add_wh)});
+  const o = goalOutlook(c);
+  let line, warn = false;
   if (g.reached) line = t("Reached at {time}. Charging is paused until you unplug the car or resume.", {time: fmtClock(g.reached)});
-  else if (g.high_rate) line = t("The low-rate hours before {time} aren't enough, so it also charges at the high rate.", {time: fmtClock(g.by)});
-  else {
-    const hours = left / (g.watts || goalWatts(c));
-    line = (g.by ? t("Wanted by {time}. ", {time: fmtClock(g.by)}) : "") + t("About {dur} of charging left.", {dur: durText(hours)});
-    if (g.by && tariff()?.auto) line += t(" At the low rate.");
-  }
-  return `<div class="goal ${g.reached ? "done" : ""}" data-key="goal">
-    <div class="goal-top"><b>${title}</b><span>${fmtKWh(g.done_wh)} / ${fmtKWh(g.add_wh)}${level != null ? ` · ${t("≈ {pct} % now", {pct: Math.round(level)})}` : ""}</span></div>
+  else if (o.waiting === "car") line = t("It starts counting when the car is plugged in.");
+  else if (o.waiting === "paused") line = t("Paused: the goal waits until you resume.");
+  else if (o.late) {
+    warn = true;
+    const got = byPct && g.meta.from_pct != null ? t("about {pct} %", {pct: Math.round(g.meta.from_pct + o.got * EFF / 1000 / cap * 100)}) : t("about {kwh}", {kwh: fmtKWh(o.got)});
+    line = `<b>${t("Not by {time}: {got} by then", {time: fmtClock(o.by), got})}</b>`;
+  } else if (!o.finish) line = t("No charging in the next two days, so no finish time yet.");
+  else line = `<b>${t("Done at about {time}", {time: fmtClock(o.finish)})}</b>` + (o.by ? " · " + t("in time for {time}", {time: fmtClock(o.by)}) : "");
+  if (!g.reached && g.high_rate) line += " " + t("The low rate alone isn't enough, so it also charges at the high rate.");
+  return `<div class="goal ${g.reached ? "done" : ""} ${warn ? "late" : ""}" data-key="goal">
+    <div class="goal-top"><b>${title}</b><span>${progress}</span></div>
     <div class="bar" role="progressbar" aria-label="${esc(title)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><i style="width:${pct.toFixed(1)}%"></i></div>
     <p>${line}</p>
     <div class="row-actions"><button data-act="goal" data-cid="${id}" ${c.online ? "" : "disabled"}>${t("Change goal…")}</button>
@@ -1967,12 +2067,34 @@ function renderGoal(c) {
 let goalDraft = null;
 function openGoal(cid) {
   const c = findCharger(cid), g = c.goal, cap = state.display.battery_kwh;
-  goalDraft = {cid, mode: g ? (g.meta?.to_pct != null ? "pct" : "kwh") : cap ? "pct" : "kwh",
-               from: g?.meta?.from_pct ?? 30, to: g?.meta?.to_pct ?? 80,
-               kwh: g && g.meta?.to_pct == null ? Math.round(g.add_wh / 100) / 10 : 10,
-               by: g ? (g.by ? hhmm(new Date(g.by)) : "") : hhmm(morningTime())};
+  const last = cache.goal || {};            // the last goal set in this browser: most nights are the same
+  goalDraft = {cid, mode: g ? (g.meta?.to_pct != null ? "pct" : "kwh") : last.mode || (cap ? "pct" : "kwh"),
+               from: g?.meta?.from_pct ?? 30, to: g?.meta?.to_pct ?? last.to ?? 80,
+               kwh: g && g.meta?.to_pct == null ? Math.round(g.add_wh / 100) / 10 : last.kwh ?? 10,
+               by: g ? (g.by ? hhmm(new Date(g.by)) : "") : last.by !== undefined ? last.by : hhmm(morningTime())};
   renderGoalForm();
   $("#goal-dlg").showModal();
+}
+// What the drafted goal means: when it'd be done, and whether that's before the deadline.
+function goalEcho(d) {
+  const c = findCharger(d.cid), wh = goalWh(d);
+  if (!wh) return {text: "", warn: false};
+  const kw = goalWatts(c) / 1000, hours = wh / 1000 / kw, auto = !!tariff()?.auto, now = new Date();
+  const by = d.by ? nextOccurrence(d.by) : null;
+  const size = t("{kwh} from the wall, {dur} at {kw}", {kwh: fmtKWh(wh), dur: durText(hours), kw: fmtKw(kw)});
+  let finish = finishAt(c, hours, now), extra = "";
+  if (by && auto && (!finish || finish > by)) {            // the server charges at the high rate too
+    finish = finishAt(c, hours, now, {anyTime: true});
+    extra = " " + t("The low-rate hours before then aren't enough, so it also charges at the high rate.");
+  }
+  if (by && (!finish || finish > by)) {
+    const got = spanHours(c, now, by, true) * kw;
+    const cap = state.display.battery_kwh;
+    const reach = d.mode === "pct" && cap ? t("about {pct} %", {pct: Math.round(+d.from + got * EFF / cap * 100)}) : t("about {kwh}", {kwh: fmtKWh(got * 1000)});
+    return {text: `<b>${t("Not by {time}: {got} by then", {time: fmtClock(by), got: reach})}</b> (${size}).`, warn: true};
+  }
+  if (!finish) return {text: size + ".", warn: false};
+  return {text: `<b>${t("Done at about {time}", {time: fmtClock(finish)})}</b> (${size}).${extra}`, warn: false};
 }
 function goalWh(d) {
   const cap = state.display.battery_kwh;
@@ -1984,10 +2106,10 @@ function renderGoalForm(error = "") {
   const seg = (val, label) => `<button type="button" data-mode="${val}" aria-pressed="${d.mode === val}">${label}</button>`;
   const chips = (key, list, unit) => `<div class="presets">${list.map(v =>
     `<button type="button" class="chip" data-set="${key}" data-v="${v}" aria-pressed="${+d[key] === v}">${num(v)} ${unit}</button>`).join("")}</div>`;
-  const watts = goalWatts(c), hours = wh / watts;
-  const echo = wh ? t("Adds about {kwh} from the wall: about {dur} at {kw}.", {kwh: fmtKWh(wh), dur: durText(hours), kw: fmtKW(watts)}) : "";
+  const echo = goalEcho(d);
   $("#goal-form").innerHTML = `<div class="form-grid">
-    <p class="hint" style="margin:0">${t("Charging pauses when the goal is reached. Unplugging the car ends the goal.")}</p>
+    <p class="hint" style="margin:0">${t("Charging pauses when the goal is reached. Unplugging the car ends the goal.")}${
+      carPlugged(c) ? "" : " " + t("No car is plugged in: the goal starts when you plug it in.")}</p>
     <div class="seg" role="group" aria-label="${t("Goal type")}">${seg("pct", t("Battery level"))}${seg("kwh", t("Energy"))}</div>
     ${d.mode === "pct" ? (cap ? `
       <label class="f">${t("Battery now (%)")}<input type="number" min="0" max="99" step="1" inputmode="numeric" data-g="from" value="${d.from}"></label>
@@ -1996,11 +2118,11 @@ function renderGoalForm(error = "") {
       : `<p class="form-error" style="margin:0">${t("Enter the battery size in Car settings first, or set the goal in kWh.")}</p>`) : `
       <label class="f">${t("Energy to add (kWh)")}<input type="number" min="0.5" max="300" step="0.5" inputmode="decimal" data-g="kwh" value="${d.kwh}"></label>
       ${chips("kwh", [5, 10, 20, 30], "kWh")}`}
-    <label class="switch"><input type="checkbox" role="switch" data-g="deadline" ${d.by ? "checked" : ""}> <span>${t("Ready by a time")}</span></label>
-    ${d.by ? `<label class="f">${t("Ready by")}<input type="time" data-g="by" value="${esc(d.by)}"></label>
+    <label class="switch"><input type="checkbox" role="switch" data-g="deadline" ${d.by ? "checked" : ""}> <span>${t("With a deadline")}</span></label>
+    ${d.by ? `<label class="f">${t("Deadline")}<input type="time" data-g="by" value="${esc(d.by)}"></label>
       <p class="hint" style="margin:0">${tariff()?.auto ? t("It charges at the low rate, and at the high rate only if the low-rate hours before then aren't enough.")
-        : t("It charges as usual; the time is shown with the goal.")}</p>` : ""}
-    <p class="draft" style="margin:0" id="goal-echo">${echo}</p>
+        : t("It charges as soon as it can; the page tells you if it won't make it.")}</p>` : ""}
+    <p class="draft ${echo.warn ? "warn" : ""}" style="margin:0" id="goal-echo" aria-live="polite">${echo.text}</p>
     <p class="form-error" role="alert" ${error ? "" : "hidden"}>${esc(error)}</p>
     <div class="row-actions" style="margin-top:4px"><button class="primary" type="submit">${t("Set goal")}</button><button type="button" data-cancel>${t("Cancel")}</button></div>
   </div>`;
@@ -2010,8 +2132,8 @@ $("#goal-form").addEventListener("input", e => {
   if (el.dataset.g === "deadline") { d.by = el.checked ? hhmm(morningTime()) : ""; return renderGoalForm(); }
   if (el.dataset.g === "by") d.by = el.value;
   else if (el.dataset.g) d[el.dataset.g] = el.value === "" ? "" : Number(el.value);
-  const wh = goalWh(d), c = findCharger(d.cid), w = goalWatts(c);
-  $("#goal-echo").textContent = wh ? t("Adds about {kwh} from the wall: about {dur} at {kw}.", {kwh: fmtKWh(wh), dur: durText(wh / w), kw: fmtKW(w)}) : "";
+  const echo = goalEcho(d), out = $("#goal-echo");
+  out.innerHTML = echo.text; out.classList.toggle("warn", echo.warn);
   $("#goal-form").querySelectorAll("[data-set]").forEach(b => b.setAttribute("aria-pressed", +d[b.dataset.set] === +b.dataset.v));
 });
 $("#goal-form").addEventListener("click", e => {
@@ -2032,6 +2154,7 @@ $("#goal-form").addEventListener("submit", async e => {
   btn.disabled = true;
   try {
     await api(`/api/chargers/${encodeURIComponent(d.cid)}/goal`, body);
+    cache.goal = {mode: d.mode, to: d.to, kwh: d.kwh, by: d.by}; saveCache();
     $("#goal-dlg").close();
     toast(t("Goal set"));
     poll();
@@ -2047,6 +2170,7 @@ async function loadStats(force = false) {
   statsAt = Date.now();
   try { stats = (await api("/api/stats")).result; renderHistory(); } catch {}
 }
+const hhMonth = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;     // local, like the server's stats
 const resultText = s => !s.stop_ts ? t("In progress")
   : STOP_REASONS[s.stop_reason] ? t(STOP_REASONS[s.stop_reason]) : esc(s.stop_reason) || t("Ended");
 function sessionRow(s, live) {
@@ -2063,24 +2187,25 @@ function renderHistory() {
   el.hidden = false;
   const live = {};
   for (const c of state.chargers) for (const k of c.connectors) if (k.session) live[k.session.transaction_id] = k.session.energy_wh;
-  const m = stats?.months?.at(-1), thisMonth = m && m.month === new Date().toISOString().slice(0, 7) ? m : null;
+  const m = stats?.months?.at(-1), thisMonth = m && m.month === hhMonth(new Date()) ? {...m} : null;
+  // The running session counts too (the statistics have finished ones only).
+  const runningNow = state.sessions.filter(x => !x.stop_ts && hhMonth(new Date(x.start_ts)) === hhMonth(new Date()));
+  const month = {wh: (thisMonth?.wh || 0) + runningNow.reduce((sum, x) => sum + (live[x.id] || 0), 0),
+                 n: (thisMonth?.sessions || 0) + runningNow.length, cost: thisMonth?.cost, priced: thisMonth?.priced, currency: thisMonth?.currency};
   const days = stats?.days || [], peak = Math.max(1, ...days.map(d => d.wh || 0));
-  const monthName = new Date().toLocaleDateString(locale(), {month: "long"});
+
   const head = `<h2 class="card-h" id="history-h">${t("History")}</h2>`;
   const summary = stats && state.sessions.length ? `<dl class="month">
-      <div><dd>${fmtKWh(thisMonth?.wh || 0)}</dd><dt>${t("in {month}", {month: monthName})}</dt></div>
-      ${thisMonth?.priced ? `<div><dd>${fmtMoney(thisMonth.cost, thisMonth.currency || "")}</dd><dt>${t("cost")}</dt></div>` : ""}
-      <div><dd>${thisMonth?.sessions || 0}</dd><dt>${t("sessions")}</dt></div></dl>
-    <div class="bars" role="img" aria-label="${t("Energy per day over the last 31 days")}">${days.map(d =>
+      <div><dd>${fmtKWh(month.wh)}</dd><dt>${t("this month")}</dt></div>
+      ${month.priced ? `<div><dd>${fmtMoney(month.cost, month.currency || "")}</dd><dt>${t("cost of finished sessions")}</dt></div>` : ""}
+      <div><dd>${month.n}</dd><dt>${tn(month.n, "session").split("\u00a0")[1]}</dt></div></dl>
+    <div class="bars" role="img" aria-label="${t("Energy per day over the last 31 days: {n} days with charging, at most {kwh}", {n: days.filter(d => d.wh).length, kwh: fmtKWh(peak)})}">${days.map(d =>
       `<i class="${d.wh ? "" : "zero"}" style="height:${d.wh ? Math.max(4, d.wh / peak * 100).toFixed(0) : 3}%" title="${esc(d.day)}: ${fmtKWh(d.wh)}"></i>`).join("")}</div>
-    <div class="bars-axis" aria-hidden="true"><span>${days.length ? new Date(days[0].day).toLocaleDateString(locale(), {day: "numeric", month: "short"}) : ""}</span><span>${t("today")}</span></div>` : "";
+    <div class="bars-axis" aria-hidden="true"><span>${days.length ? new Date(days[0].day).toLocaleDateString(locale(), {day: "numeric", month: "short"}) : ""}</span><span>${t("most in a day: {kwh}", {kwh: fmtKWh(peak)})}</span><span>${t("today")}</span></div>` : "";
   const list = state.sessions.length ? `<ul class="rows">${state.sessions.slice(0, 5).map(s => sessionRow(s, live)).join("")}</ul>`
     : `<p class="muted" style="margin:0;padding:8px 18px">${t("No sessions yet.")}</p>`;
-  morph(el, head + summary + list + `<div class="links">
-      ${state.sessions.length > 5 ? `<button data-act="all-sessions">${t("All sessions…")}</button>` : ""}
-      <button data-act="stats">${t("By month…")}</button>
-      <button data-act="activity">${t("Who changed what…")}</button>
-      <a class="button" href="/api/sessions.csv" download>${t("Export (CSV)")}</a></div>`);
+  morph(el, head + summary + list + (state.sessions.length ? `<div class="links">
+      <button data-act="all-sessions">${t("All sessions and months…")}</button></div>` : ""));
 }
 
 // ---- settings --------------------------------------------------------------------
@@ -2101,8 +2226,9 @@ function renderSettings() {
     ${row("tariff", t("Tariff"), tar)}
     ${row("notify", t("Notifications"), ntf)}
     ${row("accounts", t("Accounts"), t("signed in as {name}", {name: esc(state.me || "")}))}
-    <li><a class="rowbtn" href="/api/backup" download style="color:inherit;text-decoration:none"><span class="rb-main"><span class="rb-title">${t("Backup")}</span>
-      <span class="rb-sub">${t("Download the database: sessions, settings and history")}</span></span>${icon("down")}</a></li>
+    ${row("activity", t("Who changed what"), t("every change made here, and by whom"))}
+    <li><a class="rowbtn dl" href="/api/backup" download><span class="rb-main"><span class="rb-title">${t("Backup")}</span>
+      <span class="rb-sub">${t("Download the database: sessions, settings and history")}</span></span><span class="rb-end">${t("Download")}</span>${icon("save")}</a></li>
   </ul>`);
 }
 
@@ -2134,8 +2260,10 @@ async function openSession(tx) {
 function openAllSessions() {
   const live = {};
   for (const c of state.chargers) for (const k of c.connectors) if (k.session) live[k.session.transaction_id] = k.session.energy_wh;
-  info(t("All sessions"), `<ul class="rows">${state.sessions.map(s => sessionRow(s, live)).join("")}</ul>
-    <p class="hint">${t("The latest {n}. Export (CSV) has all of them.", {n: state.sessions.length})}</p>`);
+  info(t("All sessions"), `<div class="row-actions" style="margin:0 0 8px"><button data-act="stats">${t("By month…")}</button>
+      <a class="button" href="/api/sessions.csv" download>${t("Export (CSV)")}</a></div>
+    <ul class="rows">${state.sessions.map(s => sessionRow(s, live)).join("")}</ul>
+    <p class="hint">${t("The latest {n}. The export has all of them.", {n: state.sessions.length})}</p>`);
 }
 async function openStats() {
   info(t("By month"), t("Loading…"));
@@ -2181,7 +2309,7 @@ async function openActivity() {
   info(t("Who changed what"), t("Loading…"));
   try {
     const list = (await api("/api/activity")).result;
-    info(t("Who changed what"), list.length ? `<ul class="plain">${list.map(a => `<li><div>${activityText(a)}<div class="muted">${esc(a.user || "?")}${a.charger_id ? " · " + esc(a.charger_id) : ""}</div></div>
+    info(t("Who changed what"), list.length ? `<ul class="plain">${list.map(a => `<li><div>${activityText(a)}<div class="muted">${esc(a.user || "?")}${a.charger_id && state.chargers.length > 1 ? " · " + esc(a.charger_id) : ""}</div></div>
       <span class="muted">${fmtWhen(a.ts)}</span></li>`).join("")}</ul>` : `<p class="muted">${t("Nothing yet.")}</p>`);
   } catch (e) { info(t("Who changed what"), esc(t("Couldn't load it: {err}", {err: e.message}))); }
 }
@@ -2190,15 +2318,20 @@ async function openConnections(cid) {
   info(t("Connection"), t("Loading…"));
   try {
     const r = (await api(`/api/chargers/${encodeURIComponent(cid)}/connections`)).result;
-    const ev = [...r.events].reverse().slice(0, 60);
+    // Outages: from a drop to the next connect (still going if there's none).
+    const outages = [];
+    r.events.forEach(([ts, e], i) => { if (e === "down") { const back = r.events.slice(i + 1).find(x => x[1] === "up"); outages.push([ts, back?.[0]]); } });
     info(t("Connection"), `<dl class="kv"><dt>${t("Last 24 hours")}</dt><dd>${uptimeText(r.day)}</dd><dt>${t("Last 7 days")}</dt><dd>${uptimeText(r.week)}</dd></dl>
       <p class="hint">${t("A charger on Wi-Fi drops now and then; it matters only if it stays away. Many drops a day mean a weak signal.")}</p>
-      <ul class="plain">${ev.map(([ts, e]) => `<li><div>${e === "up" ? t("Connected") : t("Disconnected")}</div><span class="muted">${fmtWhen(ts)}</span></li>`).join("")}</ul>`);
+      ${outages.length ? `<h3 class="sub-h">${t("Outages")}</h3><ul class="plain">${outages.reverse().slice(0, 40).map(([a, b]) =>
+        `<li><div>${b ? t("Offline for {dur}", {dur: fmtDur(a, b)}) : t("Offline since then")}</div><span class="muted">${fmtWhen(a)}</span></li>`).join("")}</ul>`
+        : `<p class="muted">${t("No outages in the last 7 days.")}</p>`}`);
   } catch (e) { info(t("Connection"), esc(t("Couldn't load it: {err}", {err: e.message}))); }
 }
 $("#info-body").addEventListener("click", e => {
   const b = e.target.closest("button[data-act=session]");
   if (b) openSession(+b.dataset.tx);
+  if (e.target.closest("button[data-act=stats]")) openStats();
 });
 
 // ---- car settings --------------------------------------------------------------------
@@ -2241,7 +2374,9 @@ $("#car-form").addEventListener("submit", async e => {
 });
 
 // ---- accounts ----------------------------------------------------------------------------
+let accFor = null;          // the account whose password is being changed, or null: adding one
 async function openAccounts() {
+  accFor = null;
   $("#acc-body").textContent = t("Loading…");
   $("#acc-dlg").showModal();
   await renderAccounts();
@@ -2253,29 +2388,37 @@ async function renderAccounts(error = "") {
   $("#acc-body").innerHTML = `
     <p class="hint" style="margin-top:0">${t("Everyone with an account can do everything here. Each phone signs in once and remembers it.")}</p>
     <ul class="plain">
-      <li><div><b>${esc(r.main)}</b><div class="muted">${t("main account, set in {file}", {file: ENV_FILE})}</div></div>${r.me === r.main ? `<span class="muted">${t("you")}</span>` : ""}</li>
-      ${r.accounts.map(a => `<li><div><b>${esc(a.name)}</b><div class="muted">${t("added {when}", {when: fmtWhen(a.created)})}</div></div>
-        ${r.me === a.name ? `<span class="muted">${t("you")}</span>` : ""}
+      <li><div><b>${esc(r.main)}</b><div class="muted">${t("main account (its password is set on the Pi)")}</div></div>${r.me === r.main ? `<span class="muted">${t("you")}</span>` : ""}</li>
+      ${r.accounts.map(a => `<li><div><b>${esc(a.name)}</b><div class="muted">${t("added {when}", {when: fmtWhen(a.created)})}${r.me === a.name ? " · " + t("you") : ""}</div></div>
+        <button class="quiet" data-pw="${esc(a.name)}">${t("New password…")}</button>
         <button class="quiet danger" data-del="${esc(a.name)}">${t("Remove…")}</button></li>`).join("")}
     </ul>
-    <form id="acc-form" class="form-grid" style="margin-top:16px" novalidate>
-      <b>${t("Add an account, or a new password for one")}</b>
-      <label class="f">${t("Name")}<input type="text" name="name" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="32"></label>
+    <form id="acc-form" class="form-grid" style="margin-top:16px" novalidate data-names="${esc(JSON.stringify(r.accounts.map(a => a.name)))}">
+      <b id="acc-form-h">${accFor ? t("New password for {name}", {name: esc(accFor)}) : t("Add an account")}</b>
+      <label class="f" ${accFor ? "hidden" : ""}>${t("Name")}<input type="text" name="name" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="32" value="${esc(accFor || "")}"></label>
       <label class="f">${t("Password (at least 8 characters)")}<input type="password" name="password" autocomplete="new-password" minlength="8"></label>
       <p class="form-error" role="alert" ${error ? "" : "hidden"}>${esc(error)}</p>
-      <div class="row-actions" style="margin-top:0"><button class="primary" type="submit">${t("Save account")}</button></div>
+      <div class="row-actions" style="margin-top:0"><button class="primary" type="submit">${accFor ? t("Change password") : t("Add account")}</button>
+        ${accFor ? `<button type="button" data-pw-cancel>${t("Cancel")}</button>` : ""}</div>
     </form>`;
 }
 $("#acc-body").addEventListener("submit", async e => {
   e.preventDefault();
   const f = e.target, name = f.name.value.trim(), password = f.password.value;
+  // Adding a name that already exists would replace that person's password: say so first.
+  if (!accFor && JSON.parse(f.dataset.names).includes(name) && !await ask({title: t("{name} already has an account", {name}),
+      action: t("Change password"), text: t("Saving gives {name} this new password, and their phones have to sign in again.", {name})})) return;
   try {
     await api("/api/accounts", {name, password});
     toast(t("Account {name} saved", {name}));
+    accFor = null;
     await renderAccounts();
   } catch (err) { await renderAccounts(err.message); }
 });
 $("#acc-body").addEventListener("click", async e => {
+  const pw = e.target.closest("button[data-pw]");
+  if (pw) { accFor = pw.dataset.pw; await renderAccounts(); return $("#acc-body input[name=password]").focus(); }
+  if (e.target.closest("button[data-pw-cancel]")) { accFor = null; return renderAccounts(); }
   const b = e.target.closest("button[data-del]");
   if (!b) return;
   const name = b.dataset.del;
@@ -2610,6 +2753,7 @@ $("#log-dlg").addEventListener("close", () => { logFor = null; logEvents = []; l
 function applyLang() {
   document.documentElement.lang = lang;
   document.querySelectorAll("[data-i18n]").forEach(el => { el.dataset.i18n ||= el.textContent; el.textContent = t(el.dataset.i18n); });
+  document.querySelectorAll("[data-i18n-label]").forEach(el => el.setAttribute("aria-label", t(el.dataset.i18nLabel)));
   $("#cfg-filter").placeholder = t("Filter settings…");
   $("#cfg-filter").setAttribute("aria-label", t("Filter settings"));
   const other = lang === "cs" ? "en" : "cs";
