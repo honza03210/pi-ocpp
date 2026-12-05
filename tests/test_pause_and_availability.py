@@ -10,6 +10,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 
 from aiohttp.test_utils import TestClient, TestServer
+from ocpp.v16 import call
 
 from test_sim import CID, SimTestCase, eventually  # noqa: E402  (also sets up sys.path)
 
@@ -103,6 +104,34 @@ class ScheduledDisableTests(SimTestCase):
         self.assertFalse(self.charger.disabled)
 
 
+class WattsPerAmpTests(SimTestCase):
+    """The kW a limit means, learned from the meter and the same on every device."""
+
+    async def meter(self, sim, watts, amps):
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        await sim.call(call.MeterValues(connector_id=1, meter_value=[{"timestamp": now, "sampledValue": [
+            {"measurand": "Power.Active.Import", "value": str(watts), "unit": "W"},
+            *({"measurand": "Current.Import", "phase": p, "value": str(amps), "unit": "A"} for p in ("L1", "L2", "L3"))]}]))
+
+    async def test_learned_saved_and_sent(self):
+        await self.start_server()
+        sim = await self.connect_sim()
+        await self.meter(sim, 6900, 10)                     # three phases at 230 V
+        self.assertEqual(self.charger.to_dict()["watts_per_amp"], 690)
+        self.assertEqual(await self.cs.store.get_setting(f"watts_per_amp:{CID}"), "690")
+        await self.charger._connection.close()
+        await eventually(lambda: not self.charger.online, what="disconnected")
+        await self.connect_sim()
+        self.assertEqual(self.cs.chargers[CID].watts_per_amp, 690)   # loaded again
+
+    async def test_implausible_values_are_ignored(self):
+        await self.start_server()
+        sim = await self.connect_sim()
+        await self.meter(sim, 50, 10)                       # 5 W per amp: not a real reading
+        await self.meter(sim, 7000, 0.5)                    # barely any current
+        self.assertIsNone(self.charger.watts_per_amp)
+
+
 class ApiTests(SimTestCase):
 
     async def asyncSetUp(self):
@@ -136,6 +165,14 @@ class ApiTests(SimTestCase):
         await post({"id": "health", "dismissed": False})
         state = await (await self.client.get("/api/state", headers=self.auth)).json()
         self.assertEqual(state["failsafe"]["dismissed"], [])
+
+
+    async def test_icons_and_manifest_need_no_login(self):
+        for path in ("/manifest.webmanifest", "/icon-192.png", "/apple-touch-icon.png"):
+            r = await self.client.get(path)
+            self.assertEqual(r.status, 200, path)
+        self.assertEqual((await self.client.get("/api/state")).status, 401)
+        self.assertEqual((await self.client.get("/")).status, 401)
 
 
 class ConfigTests(unittest.TestCase):

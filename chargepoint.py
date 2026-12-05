@@ -199,6 +199,15 @@ def bool_value(current: str, want: bool) -> str:
     return "true" if want else "false"
 
 
+def _clean_wpa(value) -> int | None:
+    """A plausible watts-per-amp figure (one to three phases, 100–250 V), or None."""
+    try:
+        w = round(float(value))
+    except (TypeError, ValueError):
+        return None
+    return w if 150 <= w <= 800 else None
+
+
 def _clean_amps(amps) -> float | int:
     a = float(amps)
     return int(a) if a.is_integer() else round(a, 1)
@@ -227,6 +236,7 @@ class Charger(_ChargePoint):
         self.limit_expires: str | None = None     # when the charger drops the limit on its own
         self.lease_error: str | None = None       # why the last renewal failed (None = it worked)
         self.resume_a: float | int | None = None  # the last limit above 0: what Resume goes back to
+        self.watts_per_amp: int | None = None     # learned from the meter: turns a limit into kW
         self.pause_until: str | None = None       # a pause ends by itself at this time (ISO, UTC)
         self.pending_availability: str | None = None  # "Inoperative"/"Operative" the charger scheduled
         self._limit_lock = asyncio.Lock()         # one limit change at a time (see renew_limit)
@@ -252,6 +262,7 @@ class Charger(_ChargePoint):
             saved = await self.store.get_setting(self._limit_key)
             resume = await self.store.get_setting(self._resume_key)
             until = await self.store.get_setting(self._pause_until_key)
+            wpa = await self.store.get_setting(self._wpa_key)
             rows = await self.store.open_sessions(self.id)
         except sqlite3.Error as e:
             log.error("%s: could not read the database, starting without a saved limit: %s", self.id, e)
@@ -259,6 +270,7 @@ class Charger(_ChargePoint):
         self.limit_a = _clean_amps(saved) if saved is not None else None
         self.resume_a = _clean_amps(resume) if resume is not None else None
         self.pause_until = until if self.limit_a == 0 else None
+        self.watts_per_amp = _clean_wpa(wpa)
         for row in rows:
             self.transactions[row["connector_id"]] = {
                 "transaction_id": row["id"], "id_tag": row["id_tag"],
@@ -267,6 +279,10 @@ class Charger(_ChargePoint):
     @property
     def _limit_key(self) -> str:
         return f"limit_a:{self.id}"
+
+    @property
+    def _wpa_key(self) -> str:
+        return f"watts_per_amp:{self.id}"
 
     @property
     def _resume_key(self) -> str:
@@ -650,7 +666,24 @@ class Charger(_ChargePoint):
     @on("MeterValues")
     async def on_meter_values(self, connector_id, meter_value, **kw):
         self._apply_meter_values(connector_id, meter_value)
+        await self._learn_watts_per_amp(self.meter.get(connector_id, {}))
         return call_result.MeterValues()
+
+    async def _learn_watts_per_amp(self, m: dict) -> None:
+        """Watts per amp of current (about 230 on one phase, 690 on three), so the
+        UI can say what a limit means in kW and estimate the night. Saved when it
+        changes by more than 5 %."""
+        amps = max((m.get("current_a") or {}).values(), default=0)
+        if not (m.get("power_w") or 0) > 0 or amps <= 1:
+            return
+        w = _clean_wpa(m["power_w"] / amps)
+        if w is None or (self.watts_per_amp and abs(w - self.watts_per_amp) <= self.watts_per_amp * 0.05):
+            return
+        self.watts_per_amp = w
+        try:
+            await self.store.set_setting(self._wpa_key, str(w))
+        except sqlite3.Error as e:
+            log.warning("%s: could not save watts per amp: %s", self.id, e)
 
     def _apply_meter_values(self, connector_id: int, meter_value) -> None:
         """Apply each sample in time order. A sample older than what we already
@@ -981,6 +1014,7 @@ class Charger(_ChargePoint):
             "limit_expires": self.limit_expires,
             "limit_state": self.limit_state(),
             "resume_a": self.resume_a,
+            "watts_per_amp": self.watts_per_amp,
             "pause_until": self.pause_until if self.limit_a == 0 else None,
             "pending_disable": self.pending_availability == "Inoperative",
             "lease_error": self.lease_error,

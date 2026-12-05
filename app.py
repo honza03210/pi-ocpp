@@ -407,6 +407,16 @@ class CentralSystem:
                 del self.chargers[cid]
 
 
+# Served without the login: the home-screen icons and the app manifest.
+PUBLIC_FILES = {
+    "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+    "/icon-192.png": ("icon-192.png", "image/png"),
+    "/icon-512.png": ("icon-512.png", "image/png"),
+    "/icon-maskable.png": ("icon-maskable.png", "image/png"),
+    "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
+}
+
+
 def build_web_app(cs: CentralSystem) -> web.Application:
     cfg = cs.cfg
 
@@ -422,6 +432,10 @@ def build_web_app(cs: CentralSystem) -> web.Application:
 
     @web.middleware
     async def auth(request, handler):
+        # The icons and the app manifest carry nothing private, and a phone fetches
+        # them without the login when the page is added to the home screen.
+        if request.method == "GET" and request.path in PUBLIC_FILES:
+            return await handler(request)
         creds = parse_basic(request.headers.get("Authorization"))
         ok = creds is not None and same(creds[0], cfg.ui_user) & same(creds[1], cfg.ui_password)
         if not ok:
@@ -434,6 +448,10 @@ def build_web_app(cs: CentralSystem) -> web.Application:
 
     async def index(request):
         return web.FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+
+    async def public_file(request):
+        name, kind = PUBLIC_FILES[request.path]
+        return web.FileResponse(STATIC / name, headers={"Content-Type": kind, "Cache-Control": "max-age=86400"})
 
     async def dismissed() -> list[str]:
         try:
@@ -536,6 +554,8 @@ def build_web_app(cs: CentralSystem) -> web.Application:
     app = web.Application(middlewares=[security_headers, auth])
     r = app.router
     r.add_get("/", index)
+    for path in PUBLIC_FILES:
+        r.add_get(path, public_file)
     r.add_get("/api/state", state)
     r.add_post("/api/safety/dismiss", dismiss)
     r.add_get("/api/chargers/{cid}/log", charger_log)

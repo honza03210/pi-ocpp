@@ -115,10 +115,15 @@ phone alert, the charger password, offline RFID) can be set aside with **Not now
 is stored on the Pi, so it applies on every phone.
 
 In the evening the page answers "will it be charged by morning?" under the status,
-e.g. "By 7:00 AM: about 41 kWh more" (set `MORNING_HOUR` and `BATTERY_KWH`). **Pause
-until…** holds charging off until a time (with quick choices such as "Until 7:00 AM")
-and then goes back to the last limit. If the page is opened while the Pi can't be
-reached, it shows the last known state from the browser, greyed out.
+e.g. "By 7:00 AM: about 41 kWh more", or "Nothing more by 7:00 AM" while paused (set
+`MORNING_HOUR` and `BATTERY_KWH`; the kW per amp is learned from the charger's meter).
+**Pause…** holds charging off for an hour or two, until a time, until the morning or
+until you resume, shows what that means for the morning, and then goes back to the
+last limit. A session stopped from the page can be started again from the status until
+a new one starts. If the page is opened while the Pi can't be reached, it shows the
+last known state from the browser, greyed out.
+
+On a phone, use "Add to Home Screen" to open it like an app.
 
 **How expiring limits work:** every limit is sent with a `validTo` time `LIMIT_LEASE_MINUTES`
 ahead, and the server renews it every quarter of that time. Once the server stops,
@@ -128,7 +133,7 @@ own maximum. When the Pi comes back, it re-applies your limit.
 ### Test it once with your real charger (10 minutes)
 
 1. Set `LIMIT_LEASE_MINUTES=5` in `/etc/ocpp-server.env` and restart the service.
-2. Plug in the car, let it charge, then press **Pause charging**. Charging should stop.
+2. Plug in the car, let it charge, then press **Pause…**, choose **Until I resume** and **Pause**. Charging should stop.
 3. Simulate a dead Pi: `sudo systemctl stop ocpp-server`.
 4. Within about 5 minutes the car should start charging again at full power. If it
    doesn't, your charger ignores `validTo`: a pause or limit then stays on until the
@@ -158,7 +163,7 @@ Two things aren't covered by the failsafe:
 
 - **Disable charger** is stored on the charger and doesn't expire. If the Pi dies
   while the charger is disabled, it won't charge. To stop charging for a while, use
-  **Pause charging**, which does expire. A disable asked for during a session may be
+  **Pause…**, which does expire. A disable asked for during a session may be
   scheduled by the charger for its end; the page shows that, and **Keep enabled**
   cancels it.
 - **RFID cards** while the Pi is down: the charger accepts any card only if
