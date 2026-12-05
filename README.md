@@ -110,7 +110,15 @@ even if the Pi dies · 2 suggestions"; tap it for the details. It
 reads the charger's configuration when the charger connects and offers one-click fixes
 where it can (for example turning on a `FreeVendActive`-style key). Autostart keys
 aren't part of the OCPP standard, so if the panel says it couldn't tell, find the
-setting in the charger's installer app.
+setting in the charger's installer app. Suggestions you don't want to act on (the
+phone alert, the charger password, offline RFID) can be set aside with **Not now**; that
+is stored on the Pi, so it applies on every phone.
+
+In the evening the page answers "will it be charged by morning?" under the status,
+e.g. "By 7:00 AM: about 41 kWh more" (set `MORNING_HOUR` and `BATTERY_KWH`). **Pause
+until…** holds charging off until a time (with quick choices such as "Until 7:00 AM")
+and then goes back to the last limit. If the page is opened while the Pi can't be
+reached, it shows the last known state from the browser, greyed out.
 
 **How expiring limits work:** every limit is sent with a `validTo` time `LIMIT_LEASE_MINUTES`
 ahead, and the server renews it every quarter of that time. Once the server stops,
@@ -150,7 +158,9 @@ Two things aren't covered by the failsafe:
 
 - **Disable charger** is stored on the charger and doesn't expire. If the Pi dies
   while the charger is disabled, it won't charge. To stop charging for a while, use
-  **Pause charging**, which does expire.
+  **Pause charging**, which does expire. A disable asked for during a session may be
+  scheduled by the charger for its end; the page shows that, and **Keep enabled**
+  cancels it.
 - **RFID cards** while the Pi is down: the charger accepts any card only if
   `AllowOfflineTxForUnknownId` is on. Otherwise only cards it has seen recently work
   (with `LocalAuthorizeOffline` and its authorization cache), or none. The panel shows

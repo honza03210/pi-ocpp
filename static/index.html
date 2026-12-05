@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>Charger</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230c6a61'/%3E%3Cpath d='M18 5 9 18h6l-1 9 9-13h-6z' fill='%23fff'/%3E%3C/svg%3E">
 <style>
   /* A calm status display: one quiet surface, one accent (charging), and colour
      only where something needs you. Dark follows the phone, which is usually how
@@ -77,14 +78,21 @@
   body.stale .dot.run::after { animation: none; }
   @keyframes breathe { 0% { transform: scale(.6); opacity: .7; } 100% { transform: scale(1.5); opacity: 0; } }
   @media (prefers-reduced-motion: reduce) { .dot.run::after { animation: none; } #chargers { transition: none; } }
-  .sub { margin: 6px 0 0 24px; color: var(--muted); }
+  .sub { margin: 6px 0 0; color: var(--muted); }
   .sub.bad { color: var(--bad); }
-  .facts { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 14px 0 0 24px; padding: 0; }
+  /* The night answer: will the car be charged by morning? */
+  .night { display: flex; gap: 10px; align-items: flex-start; margin: 12px 0 0; padding: 10px 12px;
+           border-radius: var(--r-sm); background: var(--accent-soft); font-size: 16px; line-height: 1.4; }
+  .night svg { color: var(--accent-ink); margin-top: 2px; }
+  .night b { font-weight: 650; }
+  .night .muted { font-size: 14px; }
+  .facts { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 14px 0 0; padding: 0; }
   .facts div { display: grid; }
   .facts dt { font-size: 12px; color: var(--muted); order: 2; }
   .facts dd { margin: 0; font-size: 17px; font-weight: 600; }
-  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 0 24px; }
-  .note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 12px 0 0 24px;
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 16px 0 0; }
+  .actions .aside { color: var(--muted); font-size: 13px; flex: 1 1 180px; }
+  .note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 12px 0 0;
           padding: 8px 8px 8px 12px; border-radius: var(--r-sm); font-size: 14px; }
   .note span { flex: 1 1 200px; }
   .note.warn { background: var(--warn-soft); color: var(--warn); }
@@ -94,16 +102,17 @@
            background: var(--surface); color: var(--text); padding: 9px 16px; cursor: pointer; min-height: 44px;
            transition: border-color .15s, background-color .15s; }
   button:hover:not(:disabled) { border-color: var(--muted); }
-  button:disabled { cursor: default; color: var(--muted); background: var(--sunk); border-color: var(--sunk); }
+  /* Disabled keeps its outline, so it never looks like a quiet (borderless) button. */
+  button:disabled { cursor: default; color: var(--muted); background: transparent; border-color: var(--line); }
   button.primary:not(:disabled) { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
   button.primary:hover:not(:disabled) { background: var(--accent-ink); border-color: var(--accent-ink); }
   button.danger:not(:disabled) { color: var(--bad); }
   button.danger-solid:not(:disabled) { background: var(--bad); border-color: var(--bad); color: var(--surface); }
   button.quiet { border-color: transparent; background: transparent; color: var(--muted); padding-inline: 10px; }
   button.quiet:hover:not(:disabled) { color: var(--text); border-color: var(--line); }
+  button.quiet.danger:not(:disabled) { color: var(--bad); }
   button.chip { border-radius: 999px; padding: 6px 16px; }
   button.chip[aria-pressed="true"] { border-color: var(--accent); color: var(--accent-ink); background: var(--accent-soft); }
-  button.small { min-height: 36px; padding: 4px 12px; font-size: 14px; }
 
   /* Sections inside a charger card */
   .section { border-top: 1px solid var(--line); padding: 16px 18px; }
@@ -126,7 +135,7 @@
 
   /* Disclosures: one style for all */
   details > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 10px;
-                      min-height: 28px; font-weight: 600; }
+                      min-height: 44px; font-weight: 600; }
   details > summary::-webkit-details-marker { display: none; }
   details > summary .chev { margin-left: auto; color: var(--muted); transition: transform .2s; }
   details[open] > summary .chev { transform: rotate(180deg); }
@@ -136,6 +145,7 @@
   details.safety.calm > summary .lead { color: var(--ok); }
   details.safety.warn > summary { color: var(--warn); }
   details.safety.bad > summary { color: var(--bad); }
+  details.safety h5 { font-size: 13px; font-weight: 600; color: var(--muted); margin: 18px 0 0; }
   details.safety ul { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 12px; font-size: 14px; }
   details.safety li { display: flex; gap: 10px; }
   details.safety li > svg { margin-top: 2px; }
@@ -144,7 +154,7 @@
   li.dismissed > div { color: var(--muted); }
   .how { color: var(--muted); margin-top: 2px; }
   .how code { font-size: 13px; background: var(--sunk); padding: 1px 5px; border-radius: 5px; }
-  li button.quiet { min-height: 32px; padding: 2px 8px; margin-left: -8px; font-size: 13px; }
+  li button.quiet { padding: 4px 8px; margin-left: -8px; font-size: 14px; }
   details.more > summary { color: var(--muted); font-weight: 550; }
   .group { margin-top: 16px; }
   .group h4 { margin-bottom: 8px; }
@@ -189,7 +199,8 @@
   #cfg-filter { margin-bottom: 10px; }
   .cfg td:first-child { word-break: break-word; }
   .cfg .key { font-weight: 550; }
-  .cfg .desc { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .cfg .desc { font-weight: 550; }
+  .cfg code.key { display: block; font: 12px/1.5 ui-monospace, "SF Mono", Consolas, monospace; color: var(--muted); font-weight: 400; margin-top: 2px; }
   .cfg .rec { display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px;
               background: var(--warn-soft); color: var(--warn); margin-top: 4px; }
   .cfg .edited { color: var(--accent-ink); font-size: 12px; font-weight: 600; }
@@ -201,22 +212,30 @@
     .cfg td { display: block; border: 0; padding: 0; width: auto !important; }
     .cfg td:first-child { grid-column: 1 / -1; }
   }
-  pre.log { font: 12px/1.55 ui-monospace, "SF Mono", Consolas, monospace; white-space: pre-wrap; word-break: break-all; margin: 0; }
-  pre.log .tx { color: var(--accent-ink); }
+  .dlg-head .row { display: flex; gap: 8px; }
+  ol.log { list-style: none; margin: 0; padding: 0; font-size: 14px; }
+  ol.log li { border-bottom: 1px solid var(--line); }
+  .dlg-head button { white-space: nowrap; }
+  ol.log summary { display: grid; grid-template-columns: 4.6em 4.4em 1fr auto; min-height: 44px; font-weight: 500; gap: 8px; }
+  ol.log summary > span:nth-child(3) { overflow-wrap: anywhere; }
+  ol.log .t, ol.log .dir { color: var(--muted); font-size: 13px; }
+  ol.log li.tx .dir { color: var(--accent-ink); }
+  ol.log .err { color: var(--bad); }
+  ol.log pre { font: 12px/1.55 ui-monospace, "SF Mono", Consolas, monospace; white-space: pre-wrap; word-break: break-word;
+               margin: 0 0 10px; padding: 8px 10px; background: var(--sunk); border-radius: 8px; }
 
   /* Toasts */
   #toasts { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); display: grid; gap: 8px; z-index: 10;
             width: min(460px, calc(100vw - 24px)); }
-  .toast { display: flex; align-items: center; gap: 12px; background: var(--text); color: var(--bg); padding: 8px 8px 8px 16px;
+  .toast { display: flex; align-items: center; gap: 12px; background: var(--text); color: var(--bg); padding: 6px 6px 6px 16px;
            border-radius: var(--r-sm); font-size: 14px; box-shadow: 0 6px 20px rgba(0,0,0,.25); animation: rise .25s cubic-bezier(.16, 1, .3, 1); }
   .toast span { flex: 1; }
   .toast.err { background: var(--bad); color: var(--surface); }
-  .toast button { min-height: 36px; padding: 4px 12px; background: transparent; color: inherit; border-color: currentColor; }
+  .toast button { padding: 4px 14px; background: transparent; color: inherit; border-color: currentColor; }
   @keyframes rise { from { transform: translateY(8px); opacity: 0; } }
   @media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
   @media (max-width: 480px) {
     .headline h3 { font-size: 21px; }
-    .sub, .facts, .actions, .note { margin-left: 0; }
     .ch-head, .status, .section, .sessions { padding-left: 14px; padding-right: 14px; }
   }
 </style>
@@ -239,18 +258,17 @@
 <dialog id="cfg-dlg" aria-labelledby="cfg-h">
   <div class="dlg-head"><h2 id="cfg-h">Charger configuration</h2><button data-close>Close</button></div>
   <div class="dlg-body">
-    <p>The settings stored in the charger. The ones that matter for charging without the Pi and for meter readings
-       come first, with what they do and the recommended value. Changes go straight to the charger.</p>
+    <p>Settings stored in the charger. The ones that matter when the Pi is down come first. Saving sends the change straight to the charger.</p>
     <input id="cfg-filter" type="search" placeholder="Filter settings…" aria-label="Filter settings">
     <div id="cfg-body" class="cfg">Loading…</div>
   </div>
 </dialog>
 
 <dialog id="log-dlg" aria-labelledby="log-h">
-  <div class="dlg-head"><h2 id="log-h">Charger messages</h2><button data-close>Close</button></div>
+  <div class="dlg-head"><h2 id="log-h">Charger messages</h2><div class="row"><button id="log-copy">Copy all</button><button data-close>Close</button></div></div>
   <div class="dlg-body">
-    <p>Everything the charger and the Pi said to each other (OCPP), newest at the bottom. Useful when something doesn't work.</p>
-    <pre class="log" id="log-body"></pre>
+    <p>What the charger and the Pi said to each other (OCPP), newest at the bottom. Open a message to see what it carried.</p>
+    <ol class="log" id="log-body"></ol>
   </div>
 </dialog>
 
@@ -306,6 +324,17 @@ const editing = {};             // charger id -> "limit" | "pause": which editor
 const safetyOpen = {};          // charger id -> the user opened/closed the safety panel
 const openMore = new Set();
 const lastHead = {};            // charger id -> last announced status, for screen readers
+const stopping = {};            // "charger:connector" -> {at, tx}: a stop the charger accepted, not seen yet
+const pauseDraft = {};          // charger id -> "HH:MM" picked in the Pause until editor
+const MOON = '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>';
+
+// The last state is kept in the browser, so a page opened while the Pi is down
+// still shows what was last known, and what happens without the Pi.
+const CACHE = "pi-ocpp";
+function loadCache() { try { return JSON.parse(localStorage.getItem(CACHE)) || {}; } catch { return {}; } }
+const cache = loadCache();
+cache.wpa ??= {};
+function saveCache() { try { localStorage.setItem(CACHE, JSON.stringify(cache)); } catch {} }
 
 // ---- helpers --------------------------------------------------------------------
 const $ = s => document.querySelector(s);
@@ -350,14 +379,25 @@ const resumeAmps = c => c.resume_a || state.limits.max_amps;
 const leaseText = () => state.failsafe.lease_minutes > 0 ? `within ${state.failsafe.lease_minutes} min` : null;
 const findCharger = id => state?.chargers.find(c => c.id === id);
 
+// HTTP errors without a message from the server, in plain words.
+const HTTP_TEXT = {
+  401: "the Pi asks for the login again: reload the page", 403: "the Pi doesn't allow that",
+  404: "the Pi doesn't know this page", 500: "the server on the Pi had an error",
+  502: "the server on the Pi isn't answering", 503: "the server on the Pi isn't answering",
+  504: "the server on the Pi isn't answering",
+};
 async function api(path, body) {
   const opt = body === undefined ? {} :
     {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)};
+  if (AbortSignal.timeout) opt.signal = AbortSignal.timeout(10000);
+  let r;
   // location.origin never contains user:pass@, which fetch() would refuse.
-  const r = await fetch(new URL(path, location.origin), opt);
+  try { r = await fetch(new URL(path, location.origin), opt); }
+  catch { throw Object.assign(new Error("can't reach the Pi"), {network: true}); }
   let data;
-  try { data = await r.json(); } catch { data = {ok: false, error: r.status + " " + r.statusText}; }
-  if (!r.ok || data.ok === false) throw new Error(data.error || r.statusText);
+  try { data = await r.json(); } catch { data = {ok: false, error: HTTP_TEXT[r.status] || `the Pi answered with error ${r.status}`}; }
+  if (!r.ok || data.ok === false)
+    throw Object.assign(new Error(data.error || HTTP_TEXT[r.status] || `error ${r.status}`), {status: r.status});
   return data;
 }
 
@@ -382,8 +422,11 @@ function toast(msg, {err = false, action = null, ms = 5000} = {}) {
     b.addEventListener("click", close);
     el.append(b);
   } else {
-    setTimeout(close, action ? 10000 : ms);
+    setTimeout(close, action ? 15000 : ms);
   }
+  // Inside an open dialog, so a toast isn't hidden behind its backdrop.
+  const host = [...document.querySelectorAll("dialog[open]")].pop() || document.body;
+  if ($("#toasts").parentElement !== host) host.append($("#toasts"));
   $("#toasts").append(el);
 }
 
@@ -428,21 +471,25 @@ function patchChildren(a, b) {
 }
 
 // ---- what the charger is doing, in words -------------------------------------------
+const evening = () => { const h = new Date().getHours(); return h >= 18 || h < state.display.morning_hour; };
 function connectorStatus(c, k) {
   const m = k.meter || {}, s = k.session;
+  if (s && stopping[`${c.id}:${k.id}`])
+    return {tone: "", head: "Stopping…", sub: "Waiting for the charger to end the session."};
   if (!c.online) return {tone: "", head: "Offline", sub: `Last heard from ${fmtWhen(c.last_seen)}. Nothing here is live.`};
   if (c.disabled) return {tone: "bad", head: "Disabled", sub: "It won't charge until you enable it, even if the Pi dies."};
   switch (k.status) {
     case "Charging": return {tone: "run", head: m.power_w > 0 ? `Charging at ${fmtKW(m.power_w)}` : "Charging"};
     case "SuspendedEVSE":
-      if (c.limit_a === 0) return {tone: "warn", head: "Paused by you", sub: c.pause_until
-        ? `The car won't charge until ${fmtClock(c.pause_until)}, unless you resume sooner.`
-        : "The car won't charge tonight unless you resume."};
+      if (c.limit_a === 0) return c.pause_until
+        ? {tone: "warn", head: `Paused until ${fmtClock(c.pause_until)}`}
+        : {tone: "warn", head: "Paused by you", sub: `It won't charge${evening() ? " tonight" : ""} until you resume.`};
       return {tone: "warn", head: "Held back by the charger", sub: "The car is plugged in, but the charger isn't giving it power right now."};
     case "SuspendedEV": return {tone: "ok", head: "Car isn't taking power", sub: "It's full, or waiting for its own charging schedule."};
     case "Preparing": return {tone: "ok", head: "Plugged in, about to start", sub: s ? "" : "Waiting for a start: a card, the app, or Start charging below."};
     case "Finishing": return {tone: "ok", head: "Done, you can unplug"};
-    case "Available": return {tone: "", head: "Ready", sub: "No car plugged in."};
+    case "Available": return {tone: "", head: "Ready", sub: c.safety?.autostart === "yes"
+      ? "No car plugged in. It starts charging when you plug in." : "No car plugged in."};
     case "Reserved": return {tone: "", head: "Reserved"};
     case "Unavailable": return {tone: "bad", head: "Unavailable", sub: "The charger won't charge on this connector."};
     case "Faulted": return {tone: "bad", head: "Charger fault", sub: fault(k.error_code, k.info)};
@@ -450,23 +497,52 @@ function connectorStatus(c, k) {
   }
 }
 
-// How much more the car gets by morning. Shown only in the evening and at night,
-// and never more than the battery can take.
-function overnight(k) {
-  const m = k.meter || {}, d = state.display;
-  if (k.status !== "Charging" || !(m.power_w > 0)) return null;
-  const now = new Date(), hour = now.getHours();
-  if (!(hour >= 18 || hour < d.morning_hour)) return null;
-  const by = new Date(now); by.setHours(d.morning_hour, 0, 0, 0);
-  if (by <= now) by.setDate(by.getDate() + 1);
-  const hours = (by - now) / 36e5, kw = m.power_w / 1000;
-  if (d.battery_kwh && m.soc != null) {
-    const toFull = d.battery_kwh * (100 - m.soc) / 100 / kw;
-    if (toFull <= hours) return ["Full by about", fmtClock(now.getTime() + toFull * 36e5)];
-    return [`Battery by ${fmtClock(by)}`, "≈ " + Math.round(m.soc + kw * hours / d.battery_kwh * 100) + " %"];
+// Watts per amp of limit: from the live meter while charging (one phase or three),
+// otherwise what was last seen. Turns a limit in amps into kW.
+function wattsPerAmp(c, k) {
+  const m = k?.meter || {}, amps = Math.max(0, ...Object.values(m.current_a || {}));
+  if (m.power_w > 0 && amps > 1) {
+    const w = m.power_w / amps;
+    if (w > 150 && w < 800) { cache.wpa[c.id] = Math.round(w); return w; }
   }
-  const kwh = Math.round(d.battery_kwh ? Math.min(kw * hours, d.battery_kwh) : kw * hours);
-  return [`More by ${fmtClock(by)}, if the car takes it`, "up to " + kwh + " kWh"];
+  return cache.wpa[c.id] || null;
+}
+const kwAt = (c, k, amps) => { const w = wattsPerAmp(c, k); return w ? w * amps / 1000 : null; };
+const fmtKw = kw => (kw >= 10 ? kw.toFixed(0) : kw.toFixed(1)) + " kW";
+
+// The night answer: what the car will have by morning. Only in the evening and at
+// night, never more than the battery holds, and it counts a pause that ends first.
+function nightAnswer(c, k) {
+  const text = night(c, k);
+  return text && text.replace(/^After the pause, <b>(\w)/, (_, ch) => `After the pause, <b>${ch.toLowerCase()}`);
+}
+function night(c, k) {
+  const m = k.meter || {}, d = state.display;
+  if (!evening() || !k.session || stale) return null;
+  const now = new Date(), by = new Date(now);
+  by.setHours(d.morning_hour, 0, 0, 0);
+  if (by <= now) by.setDate(by.getDate() + 1);
+  const morning = fmtClock(by);
+  let kw, start = now, lead = "";
+  if (k.status === "Charging" && m.power_w > 0) kw = m.power_w / 1000;
+  else if (c.limit_a === 0 && c.pause_until && new Date(c.pause_until) < by && c.resume_a) {
+    kw = kwAt(c, k, c.resume_a);
+    start = new Date(c.pause_until);
+    lead = "After the pause, ";
+    if (!kw) return `${lead}<b>By ${morning}: some charge</b> <span class="muted">(how much isn't known until it has charged once)</span>`;
+  } else return null;          // paused into the morning: the headline already says so
+  const hours = (by - start) / 36e5, at = h => fmtClock(start.getTime() + h * 36e5);
+  const cap = d.battery_kwh;
+  if (cap && m.soc != null) {
+    const toFull = cap * (100 - m.soc) / 100 / kw;
+    if (toFull <= hours) return `${lead}<b>Full by about ${at(toFull)}</b> <span class="muted">at this rate</span>`;
+    return `${lead}<b>By ${morning}: about ${Math.round(m.soc + kw * hours / cap * 100)} %</b> <span class="muted">at this rate</span>`;
+  }
+  const kwh = kw * hours;
+  if (cap && kwh >= cap)
+    return `${lead}<b>By ${morning}: enough to fill even an empty battery</b> <span class="muted">(${cap} kWh by about ${at(cap / kw)}, at this rate)</span>`;
+  return `${lead}<b>By ${morning}: about ${Math.round(kwh)} kWh more</b> <span class="muted">${
+    cap ? `(≈ ${Math.round(kwh / cap * 100)} % of the battery) ` : ""}at this rate, if the car takes it</span>`;
 }
 
 function renderConnector(c, k, many) {
@@ -476,26 +552,30 @@ function renderConnector(c, k, many) {
     facts.push(["This session", fmtKWh(s.energy_wh)], ["Running for", fmtDur(s.start)]);
     const amps = k.status === "Charging" ? phases(m.current_a) : null;
     if (amps && amps.some(a => a > 0)) facts.push([amps.length > 1 ? "Current per phase" : "Current", amps.join(" · ") + " A"]);
-    const est = overnight(k);
-    if (est) facts.push(est);
   }
+  const night = nightAnswer(c, k);
   if (m.soc != null) facts.push(["Battery", Math.round(m.soc) + " %"]);
   const err = k.error_code && k.error_code !== "NoError" && k.status !== "Faulted"
     ? `<p class="note bad"><span>${fault(k.error_code, k.info)}</span></p>` : "";
   const id = esc(c.id);
+  const stoppingNow = !!stopping[`${c.id}:${k.id}`];
+  // Stop ends the session; Pause holds charging off and comes back by itself.
   const action = s
-    ? `<button data-act="stop" data-cid="${id}" data-conn="${k.id}" ${c.online ? "" : "disabled"}>Stop session</button>`
+    ? `<button data-act="stop" data-cid="${id}" data-conn="${k.id}" ${c.online && !stoppingNow ? "" : "disabled"}>Stop session</button>
+       ${c.limit_a !== 0 && !stoppingNow ? `<span class="aside">Ends the session. To hold off charging for a while, use Pause.</span>` : ""}`
     : (c.online && !c.disabled && !["Faulted", "Unavailable"].includes(k.status)
-      ? `<button class="primary" data-act="start" data-cid="${id}" data-conn="${k.id}">Start charging</button>` : "");
+      // Primary only when a car is plugged in; with none, the charger would refuse or wait.
+      ? `<button class="${k.status === "Available" ? "" : "primary"}" data-act="start" data-cid="${id}" data-conn="${k.id}">Start charging</button>` : "");
   const enable = c.disabled && c.online ? `<button class="primary" data-act="enable" data-cid="${id}">Enable charger</button>` : "";
   const pending = c.pending_disable
     ? `<div class="note warn"><span>The charger will be disabled when this session ends.</span>
-         <button class="small" data-act="enable" data-cid="${id}" data-label="cancel">Cancel</button></div>` : "";
+         <button data-act="enable" data-cid="${id}" data-label="cancel">Keep enabled</button></div>` : "";
   const head = (stale ? "Last known: " : "") + st.head;
   return `<div class="status" data-key="conn-${k.id}">
     ${many ? `<div class="conn-label">Connector ${k.id}</div>` : ""}
     <div class="headline"><span class="dot ${st.tone}" aria-hidden="true"></span><h3>${head}</h3></div>
     ${st.sub ? `<p class="sub ${st.tone === "bad" ? "bad" : ""}">${st.sub}</p>` : ""}
+    ${night ? `<p class="night"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${MOON}</svg><span>${night}</span></p>` : ""}
     ${facts.length ? `<dl class="facts">${facts.map(([l, v]) => `<div><dt>${l}</dt><dd>${v}</dd></div>`).join("")}</dl>` : ""}
     ${err}${pending}
     ${action || enable ? `<div class="actions">${enable}${action}</div>` : ""}
@@ -503,10 +583,34 @@ function renderConnector(c, k, many) {
 }
 
 // ---- limit -----------------------------------------------------------------------
-function defaultUntil() {
-  const t = new Date(Date.now() + 2 * 36e5);
-  return `${String(t.getHours()).padStart(2, "0")}:00`;
+const hhmm = t => `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
+function nextOccurrence(value) {
+  const [h, m] = value.split(":").map(Number);
+  const t = new Date(); t.setHours(h, m, 0, 0);
+  if (t <= new Date()) t.setDate(t.getDate() + 1);
+  return t;
 }
+// Quick choices for Pause until: in 1 h, in 2 h, and until the morning.
+function pauseChoices() {
+  const soon = h => { const t = new Date(Date.now() + h * 36e5); t.setMinutes(Math.ceil(t.getMinutes() / 15) * 15, 0, 0); return t; };
+  const morning = new Date(); morning.setHours(state.display.morning_hour, 0, 0, 0);
+  return [["In 1 h", hhmm(soon(1))], ["In 2 h", hhmm(soon(2))], [`Until ${fmtClock(morning)}`, hhmm(morning)]];
+}
+const defaultUntil = () => pauseChoices()[evening() ? 2 : 1][1];
+function untilEcho(value) {
+  if (!value) return "Pick a time.";
+  const t = nextOccurrence(value), today = t.getDate() === new Date().getDate();
+  const mins = Math.round((t - Date.now()) / 6e4);
+  return `Until ${fmtClock(t)} ${today ? "today" : "tomorrow"} (in ${mins >= 60 ? `${Math.floor(mins / 60)} h ${mins % 60} min` : `${mins} min`})`;
+}
+// What happens after a pause: the server goes back to the last limit above 0, or none.
+const afterPause = c => c.limit_a > 0 ? `${c.limit_a} A` : c.limit_a === 0 && c.resume_a ? `${c.resume_a} A` : "no limit";
+function draftLine(c, v) {
+  const kw = kwAt(c, c.connectors.find(x => x.session) || c.connectors[0], v);
+  const power = kw ? `, about ${fmtKw(kw)}` : "";
+  return v !== c.limit_a ? `New: ${v} A${power}, not set yet` : kw ? `${v} A is about ${fmtKw(kw)}` : "";
+}
+
 function renderLimit(c) {
   const L = state.limits, fs = state.failsafe, online = c.online, id = esc(c.id);
   if (draftLimit[c.id] && draftLimit[c.id].base !== c.limit_a) delete draftLimit[c.id];
@@ -515,12 +619,13 @@ function renderLimit(c) {
   const mode = online ? editing[c.id] : undefined;
   const dis = online ? "" : "disabled";
 
+  // The status block above already says that it's paused and until when; this
+  // section says what comes after, and what happens if the Pi stops.
   let now, cls = "", detail = "";
   if (c.limit_a == null) { now = "No limit"; detail = "The charger can use its own maximum."; }
   else if (paused) {
-    now = c.pause_until ? `Paused until ${fmtClock(c.pause_until)}` : `Paused (was ${resumeAmps(c)} A)`;
-    detail = c.pause_until ? `Then back to ${c.resume_a ? c.resume_a + " A" : "no limit"}.` : "";
-    detail += within ? ` If the Pi stops, charging resumes on its own ${within}.` : " This pause doesn't end on its own, even if the Pi stops.";
+    now = c.pause_until ? `Paused, then back to ${afterPause(c)}` : `Paused (was ${resumeAmps(c)} A)`;
+    detail = within ? `If the Pi stops, charging resumes on its own ${within}.` : "This pause doesn't end on its own, even if the Pi stops.";
   } else {
     now = `Limited to ${c.limit_a} A`;
     detail = within ? `If the Pi stops, the limit ends on its own ${within} and the charger goes back to full power.`
@@ -549,7 +654,7 @@ function renderLimit(c) {
                aria-label="New current limit" aria-valuetext="${val} amps">
         <span class="amps" aria-hidden="true">${val} A</span>
       </div>
-      <div class="draft">${changed ? `New: ${val} A, not set yet` : ""}</div>
+      <div class="draft">${draftLine(c, val)}</div>
       <div class="presets" role="group" aria-label="Quick limits">
         ${presets.map(a => `<button class="chip" data-act="preset" data-cid="${id}" data-amps="${a}" aria-pressed="${a === val}">${a} A</button>`).join("")}
       </div>
@@ -557,29 +662,35 @@ function renderLimit(c) {
         <button class="primary" data-act="limit" data-cid="${id}" ${changed ? "" : "disabled"}>${paused ? `Resume at ${val} A` : `Set limit to ${val} A`}</button>
         <button data-act="edit-close" data-cid="${id}">Cancel</button>
         <span class="spacer"></span>
-        ${c.limit_a != null ? `<button class="quiet" data-act="clear-limit" data-cid="${id}">Remove limit…</button>` : ""}
+        ${c.limit_a != null ? `<button class="quiet danger" data-act="clear-limit" data-cid="${id}">Remove limit…</button>` : ""}
       </div>
     </div>`;
   } else if (mode === "pause") {
+    const value = pauseDraft[c.id] ??= defaultUntil();
     body = `<div class="editor">
       <div class="until">
         <label for="until-${id}">Pause until</label>
-        <input type="time" id="until-${id}" value="${defaultUntil()}" data-until="${id}">
+        <input type="time" id="until-${id}" value="${value}" data-until="${id}" aria-describedby="until-echo-${id}">
       </div>
-      <p class="hint">Then it goes back to ${c.limit_a > 0 ? c.limit_a + " A" : c.limit_a == null ? "no limit" : resumeAmps(c) + " A"}.${
+      <div class="presets" role="group" aria-label="Quick choices">
+        ${pauseChoices().map(([label, t]) => `<button class="chip" data-act="until-preset" data-cid="${id}" data-time="${t}" aria-pressed="${t === value}">${label}</button>`).join("")}
+      </div>
+      <div class="draft" id="until-echo-${id}">${untilEcho(value)}</div>
+      <p class="hint">Then it goes back to ${afterPause(c)}.${
         within ? ` If the Pi stops before that, charging resumes on its own ${within}.` : ""}</p>
       <div class="row-actions">
-        <button class="primary" data-act="pause-until" data-cid="${id}">Pause</button>
+        <button class="primary" data-act="pause-until" data-cid="${id}">${paused ? "Set end time" : "Pause"}</button>
         <button data-act="edit-close" data-cid="${id}">Cancel</button>
       </div>
     </div>`;
   } else {
     body = `<div class="row-actions">${paused
       ? `<button class="primary" data-act="resume" data-cid="${id}" ${dis}>Resume at ${resumeAmps(c)} A</button>
+         <button data-act="pause-menu" data-cid="${id}" ${dis}>${c.pause_until ? "Change end time…" : "Set an end time…"}</button>
          <button data-act="edit" data-cid="${id}" ${dis}>Change limit</button>`
       : `<button data-act="edit" data-cid="${id}" ${dis}>Change limit</button>
          <button data-act="pause" data-cid="${id}" ${dis}>Pause charging</button>
-         <button class="quiet" data-act="pause-menu" data-cid="${id}" ${dis}>Pause until…</button>`}</div>`;
+         <button data-act="pause-menu" data-cid="${id}" ${dis}>Pause until…</button>`}</div>`;
   }
   return `<div class="section" data-key="limit">
     <h4>Current limit</h4>
@@ -595,7 +706,7 @@ function renderSafety(c) {
   const dismissed = new Set(fs.dismissed || []);
   const how = (html, anchor) => `<div class="how">${html}${anchor ? ` <a href="${README}${anchor}" target="_blank" rel="noopener">Guide</a>` : ""}</div>`;
   const env = name => `set <code>${name}</code> in <code>${ENV_FILE}</code> and restart the server`;
-  const add = (level, text, fix = "", key = null) => rows.push({level, text, fix, key});
+  const add = (level, text, fix = "", key = null, group = "night") => rows.push({level, text, fix, key, group});
   const charges = s && !s.error && s.autostart === "yes";
   if (!c.online && !s) add("pending", "Not checked yet: the charger is offline.");
   else if (!s) add("pending", "Checking whether the charger charges without the Pi…");
@@ -616,7 +727,7 @@ function renderSafety(c) {
       how("Enable it above. To stop charging for a while, use Pause: a pause ends on its own if the Pi stops."));
   else if (c.pending_disable)
     add("bad", "The charger will be disabled when this session ends, and then won't charge even if the Pi dies",
-      how("Cancel it above if that's not what you want."));
+      how("Choose Keep enabled above if that's not what you want."));
   if (c.clock_skew != null && Math.abs(c.clock_skew) > 120) {
     const min = Math.round(Math.abs(c.clock_skew) / 60);
     add("warn", c.clock_skew > 0
@@ -632,7 +743,7 @@ function renderSafety(c) {
       how("Check the Pi's internet connection, or run a time (NTP) server on your network.", "4-overnight-failsafe-the-car-gets-charged-even-if-the-pi-dies"));
   if (!fs.charger_auth)
     add("warn", "Another device on your network could pretend to be the charger",
-      how(`Give the charger a password: ${env("OCPP_CHARGER_PASSWORD")}, and enter the same one in the charger.`, "settings-etcocpp-serverenv"), "auth");
+      how(`Give the charger a password: ${env("OCPP_CHARGER_PASSWORD")}, and enter the same one in the charger.`, "settings-etcocpp-serverenv"), "auth", "security");
   if (fs.lease_minutes > 0)
     add("ok", `Limits and pauses end on their own within ${fs.lease_minutes} min if the Pi stops${
       c.limit_expires ? ` <span class="muted">(the current one by ${fmtClock(c.limit_expires)}, moving forward while the Pi renews it)</span>` : ""}`);
@@ -657,13 +768,19 @@ function renderSafety(c) {
   else { tone = "warn"; lead = icon("warn"); text = `Not confirmed that it charges without the Pi${nWarn > 1 ? ` · ${plural(nWarn - 1, "more suggestion", "more suggestions")}` : ""}`; }
   const open = safetyOpen[c.id] ?? tone === "bad";
   const labels = {ok: "OK", warn: "Suggestion", bad: "Problem", pending: "Pending", dismissed: "Set aside"};
+  // Worst first; the security item under its own heading.
+  const order = {bad: 0, warn: 1, pending: 2, ok: 3, dismissed: 4};
+  rows.sort((a, b) => order[a.level] - order[b.level]);
+  const item = r => `<li class="${r.level}">${icon(r.level, labels[r.level])}<div>${r.text}${r.level === "dismissed" ? ` <span class="muted">(set aside)</span>` : r.fix}
+      ${r.key && r.level === "warn" ? `<div><button class="quiet" data-act="dismiss" data-item="${r.key}">Not now</button></div>` : ""}
+      ${r.level === "dismissed" ? `<div><button class="quiet" data-act="undismiss" data-item="${r.key}">Show again</button></div>` : ""}</div></li>`;
+  const security = rows.filter(r => r.group === "security");
   const fixes = (s?.fixes || []).map(f =>
     `<button class="primary" data-act="fix" data-cid="${id}" data-key="${esc(f.key)}" data-value="${esc(f.value)}" ${c.online ? "" : "disabled"}>${esc(f.label)}</button>`).join("");
   return `<details class="section safety ${tone}" data-safety="${id}" data-key="safety" ${open ? "open" : ""}>
     <summary><span class="lead">${lead}</span><span>${text}</span>${chev}</summary>
-    <ul>${rows.map(r => `<li class="${r.level}">${icon(r.level, labels[r.level])}<div>${r.text}${r.level === "dismissed" ? "" : r.fix}
-      ${r.key && r.level === "warn" ? `<div><button class="quiet" data-act="dismiss" data-item="${r.key}">Not now</button></div>` : ""}
-      ${r.level === "dismissed" ? `<div><button class="quiet" data-act="undismiss" data-item="${r.key}">Show again</button></div>` : ""}</div></li>`).join("")}</ul>
+    <ul>${rows.filter(r => r.group !== "security").map(item).join("")}</ul>
+    ${security.length ? `<h5>Security</h5><ul>${security.map(item).join("")}</ul>` : ""}
     <div class="row-actions">${fixes}<button data-act="safety-check" data-cid="${id}" ${c.online ? "" : "disabled"}>Check again</button></div>
   </details>`;
 }
@@ -671,7 +788,7 @@ function renderSafety(c) {
 function renderMore(c) {
   const dis = c.online ? "" : "disabled", id = esc(c.id);
   const availability = c.pending_disable
-    ? `<button data-act="enable" data-cid="${id}" data-label="cancel" ${dis}>Cancel the scheduled disable</button>`
+    ? `<button data-act="enable" data-cid="${id}" data-label="cancel" ${dis}>Keep enabled</button>`
     : c.disabled
       ? `<button class="primary" data-act="enable" data-cid="${id}" ${dis}>Enable charger</button>`
       : `<button class="danger" data-act="disable" data-cid="${id}" ${dis}>Disable charger…</button>`;
@@ -687,7 +804,9 @@ function renderMore(c) {
       <button class="quiet" data-act="reset-hard" data-cid="${id}" ${dis}>Hard reset…</button>
     </div></div>
     <div class="group"><h4>Disable</h4>
-      <p class="hint" style="margin:0 0 8px">Stops all charging until you enable it again, even if the Pi dies. To hold charging off for a while, use Pause.</p>
+      <p class="hint" style="margin:0 0 8px">${c.pending_disable
+        ? "The charger will be disabled when this session ends, and then won't charge until you enable it again."
+        : "Stops all charging until you enable it again, even if the Pi dies. To hold charging off for a while, use Pause."}</p>
       <div class="row">${availability}</div>
     </div>
     ${c.info.firmware ? `<p class="fw">Firmware ${esc(c.info.firmware)}${c.info.serial ? " · Serial " + esc(c.info.serial) : ""}</p>` : ""}
@@ -757,7 +876,14 @@ function render() {
   }
 }
 
-function showStale() {
+// "Up to date" while answers keep coming; the age once they stop.
+function showAge() {
+  if (stale || !lastOk) return;
+  const age = (Date.now() - lastOk) / 1000;
+  $("#conn").textContent = age < 10 ? "Up to date" : age < 90 ? `Updated ${Math.round(age)} s ago` : `Updated ${fmtClock(lastOk)}`;
+}
+
+function showStale(e) {
   const lease = state?.failsafe.lease_minutes;
   const ends = state?.chargers.map(c => c.limit_expires).filter(Boolean).sort().pop();
   const promise = !state ? "" : lease > 0
@@ -765,26 +891,56 @@ function showStale() {
         ? `limits and pauses end on their own${ends ? ` by about ${fmtClock(ends)}` : ` within ${lease} min`} and the charger goes back to full power.`
         : "there's no limit to lift, the charger just carries on."}`
     : "If the Pi itself is down, limits and pauses stay as they were.";
-  $("#stale").innerHTML = icon("bad") + `<div>
-    <b>Can't reach the Pi${lastOk ? ` since ${fmtClock(lastOk)}` : ""}. Retrying…</b>
-    <p>If you're away from home, check that your phone is on your home Wi-Fi or Tailscale. ${promise}</p></div>`;
+  const since = lastOk ? ` since ${fmtWhen(lastOk)}` : "";
+  let title, why;
+  if (e?.status === 401) { title = "The Pi asks for the login again"; why = "Reload the page to sign in."; }
+  else if (e?.status) {
+    title = `The Pi answered with an error${since}. Retrying…`;
+    why = `${e.message[0].toUpperCase() + e.message.slice(1)}. It may be restarting; if this stays, look at its log on the Pi: <code>journalctl -u ocpp-server</code>.`;
+  } else {
+    title = `Can't reach the Pi${since}. Retrying…`;
+    why = "If you're away from home, check that your phone is on your home Wi-Fi or Tailscale.";
+  }
+  const html = icon("bad") + `<div><b>${title}</b><p>${why} ${promise}</p></div>`;
+  if ($("#stale").innerHTML !== html) $("#stale").innerHTML = html;    // re-announced only when it changes
+}
+
+// A stop the charger accepted is confirmed once the session is gone.
+function settleStops() {
+  for (const [key, st] of Object.entries(stopping)) {
+    const cut = key.lastIndexOf(":"), cid = key.slice(0, cut), conn = +key.slice(cut + 1);
+    const k = findCharger(cid)?.connectors.find(x => x.id === conn);
+    if (!k?.session || k.session.transaction_id !== st.tx) {
+      delete stopping[key];
+      const base = `/api/chargers/${encodeURIComponent(cid)}`;
+      toast("Session stopped. It won't charge again until you start it or plug the car in again.",
+            {action: {label: "Start again", run: () => run(null, {ok: "Asked the charger to start again", fail: "Couldn't start again"},
+                                                          base + "/start", {connector_id: conn})}});
+    } else if (Date.now() - st.at > 30000) {
+      delete stopping[key];
+      toast("The charger accepted the stop, but the session is still running. Try again, or stop it at the charger.", {err: true});
+    }
+  }
 }
 
 async function poll() {
-  const conn = $("#conn");
   try {
     state = await api("/api/state");
     lastOk = new Date();
-    conn.textContent = "Updated " + fmtClock(lastOk);
-    if (stale) { stale = false; document.body.classList.remove("stale"); }
+    cache.state = state; cache.at = lastOk.toISOString(); saveCache();
+    if (stale) { stale = false; document.body.classList.remove("stale"); $("#chargers").inert = false; }
+    settleStops();
     render();
+    showAge();
     if (logFor && $("#log-dlg").open) loadLog();
   } catch (e) {
-    conn.textContent = "Retrying…";
+    $("#conn").textContent = "Retrying…";
+    if (!state && cache.state) { state = cache.state; lastOk = new Date(cache.at); }   // opened while the Pi is down
+    showStale(e);
     if (!stale) {
       stale = true;
-      showStale();
       document.body.classList.add("stale");
+      $("#chargers").inert = true;        // greyed out, and not usable by keyboard or screen reader either
       if (state) render(); else $("#chargers").innerHTML = "";
     }
   }
@@ -811,10 +967,11 @@ async function run(btn, msg, path, body, action = null) {
   try {
     const r = await api(path, body);
     const [text, err] = describe(r.result, msg);
-    toast(text, {err, action: err ? null : action});
+    if (err || msg.ok !== null) toast(text, {err, action: err ? null : action});
     return err ? null : (r.result ?? "Accepted");
   } catch (e) {
-    const hint = /not connected|offline|timed? ?out/i.test(e.message) ? " Check that the charger is online, then try again." : "";
+    const hint = e.network ? " Check your connection, then try again."
+      : /not connected|offline|timed? ?out/i.test(e.message) ? " Check that the charger is online, then try again." : "";
     toast(`${msg.fail}: ${e.message}.${hint}`, {err: true});
     return null;
   } finally {
@@ -827,15 +984,16 @@ function setDraft(cid, value) {
   draftLimit[cid] = {value, base: findCharger(cid)?.limit_a ?? null};
 }
 
-function nextOccurrence(hhmm) {
-  const [h, m] = hhmm.split(":").map(Number);
-  const t = new Date(); t.setHours(h, m, 0, 0);
-  if (t <= new Date()) t.setDate(t.getDate() + 1);
-  return t;
-}
 
 const box = $("#chargers");
 box.addEventListener("input", e => {
+  const uid = e.target.dataset.until;
+  if (uid != null) {
+    pauseDraft[uid] = e.target.value;
+    $("#until-echo-" + CSS.escape(uid)).textContent = untilEcho(e.target.value);
+    e.target.closest(".editor").querySelectorAll('[data-act="until-preset"]').forEach(b => b.setAttribute("aria-pressed", b.dataset.time === e.target.value));
+    return;
+  }
   const id = e.target.dataset.slider;
   if (id == null) return;
   const v = +e.target.value, c = findCharger(id);
@@ -843,7 +1001,7 @@ box.addEventListener("input", e => {
   e.target.setAttribute("aria-valuetext", v + " amps");
   const ed = e.target.closest(".editor"), changed = v !== c?.limit_a;
   ed.querySelector(".amps").textContent = v + " A";
-  ed.querySelector(".draft").textContent = changed ? `New: ${v} A, not set yet` : "";
+  ed.querySelector(".draft").textContent = c ? draftLine(c, v) : "";
   const set = ed.querySelector('[data-act="limit"]');
   set.disabled = !changed;
   set.textContent = c?.limit_a === 0 ? `Resume at ${v} A` : `Set limit to ${v} A`;
@@ -873,17 +1031,24 @@ box.addEventListener("click", async e => {
     case "start":
       return run(btn, {ok: "Asked the charger to start charging", fail: "Couldn't start charging",
                        rejected: "Is a car plugged in and ready?"}, base + "/start", {connector_id});
-    case "stop":
-      // Sent at once, so it can't get lost if the phone locks. The undo starts it again.
-      return run(btn, {ok: "Session stopped", fail: "Couldn't stop the session"}, base + "/stop", {connector_id},
-                 {label: "Start again", run: () => run(null, {ok: "Asked the charger to start again", fail: "Couldn't start again"},
-                                                        base + "/start", {connector_id})});
+    case "stop": {
+      // Sent at once, so it can't get lost if the phone locks. It reads "Stopping…"
+      // until the session is gone; then a toast offers to start again.
+      const tx = c?.connectors.find(x => x.id === connector_id)?.session?.transaction_id;
+      if (await run(btn, {ok: null, fail: "Couldn't stop the session"}, base + "/stop", {connector_id})) {
+        stopping[`${cid}:${connector_id}`] = {at: Date.now(), tx};
+        render();
+      }
+      return;
+    }
     case "edit":
       editing[cid] = "limit"; render(); return focusIn("input[type=range]");
     case "pause-menu":
-      editing[cid] = "pause"; render(); return focusIn("input[type=time]");
+      delete pauseDraft[cid]; editing[cid] = "pause"; render(); return focusIn("input[type=time]");
+    case "until-preset":
+      pauseDraft[cid] = btn.dataset.time; return render();
     case "edit-close":
-      delete editing[cid]; delete draftLimit[cid]; render(); return focusIn('[data-act="edit"]');
+      delete editing[cid]; delete draftLimit[cid]; delete pauseDraft[cid]; render(); return focusIn('[data-act="edit"]');
     case "preset":
       setDraft(cid, +btn.dataset.amps); return render();
     case "limit": {
@@ -903,6 +1068,7 @@ box.addEventListener("click", async e => {
       const value = btn.closest(".editor").querySelector("input[type=time]").value;
       if (!value) return toast("Pick a time to pause until.", {err: true});
       const until = nextOccurrence(value);
+      delete pauseDraft[cid];
       return done(await run(btn, {ok: `Paused until ${fmtClock(until)}`, fail: "Couldn't pause"},
                             base + "/limit", {amps: 0, until: until.toISOString()}));
     }
@@ -945,13 +1111,13 @@ box.addEventListener("click", async e => {
         .then(ok => ok && api(base + "/safety-check", {}).then(poll)).catch(() => {});
     }
     case "config": return openConfig(cid);
-    case "log": logFor = cid; $("#log-dlg").showModal(); return loadLog();
+    case "log": logFor = cid; logEvents = []; $("#log-body").innerHTML = ""; $("#log-dlg").showModal(); return loadLog();
   }
 });
 box.addEventListener("keydown", e => {
   if (e.key === "Escape" && e.target.closest(".editor")) {
     const cid = e.target.closest("[data-key^='charger-']").dataset.key.slice(8);
-    delete editing[cid]; delete draftLimit[cid]; render();
+    delete editing[cid]; delete draftLimit[cid]; delete pauseDraft[cid]; render();
   }
 });
 
@@ -999,8 +1165,9 @@ function renderConfig() {
              <span>${isTrue(value) ? "On" : "Off"}</span></label>`
         : `<input type="${isNum(k.value) ? "number" : "text"}" value="${esc(value)}" data-key="${key}" aria-label="${key}" ${ro}>`;
       return `<tr data-row="${key}">
-        <td><span class="key">${key}</span>${k.readonly ? ' <span class="muted">(read-only)</span>' : ""}
-          ${help ? `<div class="desc">${help[0]}</div>` : ""}${off ? `<span class="rec">Recommended: ${esc(boolText(k.value, true))}</span>` : ""}
+        <td>${help ? `<div class="desc">${help[0]}</div><code class="key">${key}</code>` : `<span class="key">${key}</span>`}${
+            k.readonly ? ' <span class="muted">(read-only)</span>' : ""}
+          ${off ? `<span class="rec">Recommended: On</span>` : ""}
           <span class="edited" ${k.key in drafts ? "" : "hidden"}> · not saved</span></td>
         <td class="val">${input}</td>
         <td class="act">${k.readonly ? "" : `<button data-save="${key}" ${k.key in drafts ? "" : "disabled"}>Save</button>`}</td></tr>`;
@@ -1035,24 +1202,64 @@ $("#cfg-body").addEventListener("click", async e => {
 });
 
 // ---- messages dialog ------------------------------------------------------------
+// One row per message: the time, who spoke, and what it was; the payload folds open.
+// It doesn't refresh while you're reading further up.
+let logEvents = [];
+const logOpen = new Set();
+function describeMsg(ev, calls) {
+  let m;
+  try { m = JSON.parse(ev.msg); } catch { return {name: ev.msg.slice(0, 80), body: ev.msg}; }
+  if (!Array.isArray(m)) return {name: "Message", body: ev.msg};
+  const [type, id] = m;
+  if (type === 2) { calls[id] = m[2]; return {name: m[2], body: JSON.stringify(m[3], null, 2)}; }
+  if (type === 3) return {name: `${calls[id] || "Answer"}: answer`, body: JSON.stringify(m[2], null, 2)};
+  if (type === 4) return {name: `${calls[id] || "Call"}: error ${m[2]}`, body: JSON.stringify(m.slice(3), null, 2), err: true};
+  return {name: "Message", body: ev.msg};
+}
 async function loadLog() {
+  const scroller = $("#log-dlg");
+  const atBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 40;
+  if (!atBottom && logEvents.length) return;
   try {
-    const r = await api(`/api/chargers/${encodeURIComponent(logFor)}/log`);
-    const pre = $("#log-body"), scroller = $("#log-dlg");
-    const atBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 20;
-    pre.innerHTML = r.result.map(ev =>
-      `<span class="${ev.dir}">${fmtClock(ev.ts)} ${{tx: "→", rx: "←"}[ev.dir] || "•"} ${esc(ev.msg)}</span>`).join("\n") || "No messages yet.";
+    logEvents = (await api(`/api/chargers/${encodeURIComponent(logFor)}/log`)).result;
+    const calls = {};
+    morph($("#log-body"), logEvents.length ? logEvents.map((ev, i) => {
+      const d = describeMsg(ev, calls), key = `${ev.ts}-${i}`;
+      const who = {tx: "Pi", rx: "Charger"}[ev.dir] || "Note";      // who said it
+      return `<li class="${ev.dir}" data-key="${esc(key)}"><details data-log="${esc(key)}" ${logOpen.has(key) ? "open" : ""}>
+        <summary><span class="t">${fmtClock(ev.ts)}</span><span class="dir">${who}</span><span class="${d.err ? "err" : ""}">${esc(d.name)}</span>${chev}</summary>
+        <pre>${esc(d.body)}</pre></details></li>`;
+    }).join("") : `<li class="muted">No messages yet.</li>`);
     if (atBottom) scroller.scrollTop = scroller.scrollHeight;
   } catch (e) {
     $("#log-body").textContent = "Couldn't load the messages: " + e.message;
   }
 }
+$("#log-body").addEventListener("toggle", e => {
+  const k = e.target.dataset.log;
+  if (k != null) e.target.open ? logOpen.add(k) : logOpen.delete(k);
+}, true);
+$("#log-copy").addEventListener("click", async () => {
+  const text = logEvents.map(ev => `${ev.ts} ${ev.dir} ${ev.msg}`).join("\n");
+  try { await navigator.clipboard.writeText(text); }
+  catch {                                   // http:// on the home network has no clipboard API
+    const t = document.createElement("textarea");
+    t.value = text; $("#log-dlg").append(t); t.select();
+    const ok = document.execCommand("copy"); t.remove();
+    if (!ok) return toast("Couldn't copy the messages.", {err: true});
+  }
+  toast(`Copied ${plural(logEvents.length, "message", "messages")}`);
+});
 
+document.querySelectorAll("dialog").forEach(d => d.addEventListener("close", () => {
+  if ($("#toasts").parentElement === d) document.body.append($("#toasts"));
+}));
 document.querySelectorAll("dialog [data-close]").forEach(b => b.addEventListener("click", () => b.closest("dialog").close()));
-$("#log-dlg").addEventListener("close", () => { logFor = null; });
+$("#log-dlg").addEventListener("close", () => { logFor = null; logEvents = []; logOpen.clear(); });
 
 poll();
 setInterval(poll, 3000);
+setInterval(showAge, 5000);
 </script>
 </body>
 </html>
