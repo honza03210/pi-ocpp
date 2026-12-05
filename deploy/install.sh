@@ -14,7 +14,7 @@ DEST=/opt/ocpp-server
 
 echo "==> Installing system packages"
 apt-get update -qq
-apt-get install -y -qq python3 python3-venv
+apt-get install -y -qq python3 python3-venv openssl
 
 echo "==> Creating service user 'ocpp'"
 id ocpp >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin ocpp
@@ -55,6 +55,31 @@ if [ ! -f /etc/ocpp-server.env ]; then
   echo
 fi
 
+# Settings added after a first install: appended once, so an existing file gets them too.
+add_setting() {   # name value comment
+  grep -q "^#\?\s*$1=" /etc/ocpp-server.env || printf '\n# %s\n%s=%s\n' "$3" "$1" "$2" >> /etc/ocpp-server.env
+}
+add_setting OCPP_EXTRA_PORTS 80 "More ports for ws:// (a charger URL without a port uses 80)"
+add_setting OCPP_TLS_PORTS 443,9443 "Ports for wss:// (encrypted), with the certificate below; empty = off"
+
+echo "==> TLS certificate for wss://"
+TLS_DIR=/etc/ocpp-server/tls
+install -d -m 755 /etc/ocpp-server
+install -d -m 750 -g ocpp "$TLS_DIR"
+if [ ! -f "$TLS_DIR/cert.pem" ] || [ ! -f "$TLS_DIR/key.pem" ]; then
+  # Self-signed: chargers on a home network usually don't check it. RSA, not
+  # EC, because small TLS stacks in chargers don't all support EC keys.
+  HOST="$(hostname)"
+  SAN="DNS:$HOST,DNS:$HOST.local"
+  for ip in $(hostname -I); do case "$ip" in *:*) ;; *) SAN="$SAN,IP:$ip";; esac; done
+  openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=$HOST.local" \
+    -addext "subjectAltName=$SAN" -keyout "$TLS_DIR/key.pem" -out "$TLS_DIR/cert.pem" 2>/dev/null
+  echo "    made a self-signed certificate for $SAN (valid 10 years)"
+fi
+chown root:ocpp "$TLS_DIR/cert.pem" "$TLS_DIR/key.pem"
+chmod 644 "$TLS_DIR/cert.pem"
+chmod 640 "$TLS_DIR/key.pem"
+
 echo "==> Enabling the hardware watchdog (reboots the Pi if it freezes)"
 install -d /etc/systemd/system.conf.d
 cat > /etc/systemd/system.conf.d/10-watchdog.conf <<'EOF'
@@ -80,5 +105,6 @@ IP="$(hostname -I | awk '{print $1}')"
 echo
 echo "Done. Service status: $(systemctl is-active ocpp-server)"
 echo "  Web UI:              http://$IP:8080/"
-echo "  Charger OCPP URL:    ws://$IP:9000/   (OCPP 1.6J)"
+echo "  Charger OCPP URL:    ws://$IP:9000/garage   (OCPP 1.6J; also ws://$IP/garage,"
+echo "                       wss://$IP/garage and wss://$IP:9443/garage)"
 echo "  Logs:                journalctl -u ocpp-server -f"

@@ -23,6 +23,10 @@ StateDirectory=ocpp-server
 RuntimeDirectory=ocpp-server
 RuntimeDirectoryPreserve=yes
 
+# Ports below 1024 (80, 443 for chargers that won't take a port in the URL), and nothing else.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+
 # Hardening
 NoNewPrivileges=true
 ProtectSystem=strict

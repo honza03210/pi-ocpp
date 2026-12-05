@@ -66,6 +66,10 @@ def _env_set(name: str, env) -> set[str]:
 class Config:
     ocpp_host: str = "0.0.0.0"
     ocpp_port: int = 9000
+    ocpp_extra_ports: list[int] = field(default_factory=list)  # more plain ws:// ports, e.g. 80
+    ocpp_tls_ports: list[int] = field(default_factory=list)    # wss:// ports, e.g. 443 (empty = none)
+    tls_cert: str = "/etc/ocpp-server/tls/cert.pem"
+    tls_key: str = "/etc/ocpp-server/tls/key.pem"
     web_host: str = "0.0.0.0"
     web_port: int = 8080
     ui_user: str = "admin"
@@ -128,6 +132,18 @@ class Config:
             errors.append(f"{name}={raw!r} must be 1 or 0")
             return default
 
+        def ports(name):
+            out = []
+            for part in env.get(name, "").split(","):
+                part = part.strip()
+                if not part:
+                    continue
+                if not part.isdigit() or not 1 <= int(part) <= 65535:
+                    errors.append(f"{name}: {part!r} is not a port number (1-65535)")
+                    continue
+                out.append(int(part))
+            return out
+
         kind = text("PROFILE_KIND", "Relative").capitalize()
         if kind not in ("Relative", "Absolute"):
             errors.append(f"PROFILE_KIND={env.get('PROFILE_KIND')!r} must be Relative or Absolute")
@@ -140,6 +156,10 @@ class Config:
         cfg = cls(
             ocpp_host=text("OCPP_HOST", "0.0.0.0"),
             ocpp_port=number("OCPP_PORT", 9000, low=1, high=65535),
+            ocpp_extra_ports=ports("OCPP_EXTRA_PORTS"),
+            ocpp_tls_ports=ports("OCPP_TLS_PORTS"),
+            tls_cert=text("TLS_CERT", "/etc/ocpp-server/tls/cert.pem"),
+            tls_key=text("TLS_KEY", "/etc/ocpp-server/tls/key.pem"),
             web_host=text("WEB_HOST", "0.0.0.0"),
             web_port=number("WEB_PORT", 8080, low=1, high=65535),
             ui_user=text("UI_USER", "admin"),
@@ -527,7 +547,8 @@ def build_web_app(cs: CentralSystem) -> web.Application:
                          "clock_synced": clock_trusted() if cfg.require_clock_sync else None},
             "tariff": tariff_state(await cs.get_tariff()),
             "server_time": utcnow(),
-            "server": {"ip": server_ip(request), "ocpp_port": cfg.ocpp_port},
+            "server": {"ip": server_ip(request), "ocpp_port": cfg.ocpp_port,
+                       "tls_ports": cfg.ocpp_tls_ports},
         })
 
     def tariff_state(t: Tariff) -> dict:
@@ -651,6 +672,44 @@ def build_web_app(cs: CentralSystem) -> web.Application:
     return app
 
 
+def tls_context(cfg: Config):
+    """A TLS context for wss://, or None (with the reason logged) if the
+    certificate can't be loaded. Chargers are small devices: the cipher list is
+    kept wide (security level 1) so older TLS stacks can still connect."""
+    import ssl
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    try:
+        ctx.set_ciphers("DEFAULT:@SECLEVEL=1")
+        ctx.load_cert_chain(cfg.tls_cert, cfg.tls_key)
+    except (OSError, ssl.SSLError) as e:
+        log.error("wss:// is off: could not load the certificate %s / key %s: %s",
+                  cfg.tls_cert, cfg.tls_key, e)
+        return None
+    return ctx
+
+
+async def start_ocpp(cs: "CentralSystem", cfg: Config) -> list:
+    """The OCPP listeners: ws:// on OCPP_PORT and OCPP_EXTRA_PORTS, wss:// on
+    OCPP_TLS_PORTS. A listener that can't start (port taken, no permission for a
+    port below 1024) is logged and skipped, except the main one."""
+    kw = dict(select_subprotocol=cs.select_subprotocol, process_request=cs.process_request)
+    servers = [await serve(cs.handle_charger, cfg.ocpp_host, cfg.ocpp_port, **kw)]
+    log.info("OCPP endpoint: ws://<this-host>:%d/<charger-id>", cfg.ocpp_port)
+    extra = [(port, None) for port in cfg.ocpp_extra_ports if port != cfg.ocpp_port]
+    ctx = tls_context(cfg) if cfg.ocpp_tls_ports else None
+    if ctx is not None:
+        extra += [(port, ctx) for port in cfg.ocpp_tls_ports]
+    for port, ssl_ctx in extra:
+        scheme = "wss" if ssl_ctx else "ws"
+        try:
+            servers.append(await serve(cs.handle_charger, cfg.ocpp_host, port, ssl=ssl_ctx, **kw))
+        except OSError as e:
+            log.error("could not listen for %s:// on port %d: %s", scheme, port, e)
+            continue
+        log.info("OCPP endpoint: %s://<this-host>:%d/<charger-id>", scheme, port)
+    return servers
+
+
 async def main() -> None:
     logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     try:
@@ -672,13 +731,10 @@ async def main() -> None:
     if not cfg.charger_password:
         log.warning("OCPP_CHARGER_PASSWORD not set: any device on the network can connect as a charger")
 
-    ocpp_server = await serve(cs.handle_charger, cfg.ocpp_host, cfg.ocpp_port,
-                              select_subprotocol=cs.select_subprotocol,
-                              process_request=cs.process_request)
+    ocpp_servers = await start_ocpp(cs, cfg)
     runner = web.AppRunner(build_web_app(cs), access_log=None)
     await runner.setup()
     await web.TCPSite(runner, cfg.web_host, cfg.web_port).start()
-    log.info("OCPP endpoint: ws://<this-host>:%d/<charger-id>", cfg.ocpp_port)
     log.info("Web UI:        http://<this-host>:%d/", cfg.web_port)
     if cfg.limit_lease_minutes > 0:
         log.info("Failsafe: limits expire on the charger %d min after this server stops renewing them",
@@ -707,8 +763,10 @@ async def main() -> None:
     try:
         await stop.wait()
     finally:
-        ocpp_server.close()
-        await ocpp_server.wait_closed()
+        for server in ocpp_servers:
+            server.close()
+        for server in ocpp_servers:
+            await server.wait_closed()
         await runner.cleanup()
         store.close()
 

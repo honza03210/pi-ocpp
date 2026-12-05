@@ -587,6 +587,7 @@ const CS = {
   "(OCPP 1.6J. The end, garage, is the charger's name: any name works. If your charger adds its own ID to the URL, leave it off: {short})":
     "(OCPP 1.6J. Konec adresy, garage, je jméno nabíječky: může být jakékoli. Pokud nabíječka přidává své ID k adrese sama, vynechte ho: {short})",
   "The Pi's address: {ip}": "Adresa Pi: {ip}",
+  "If it only takes an encrypted address: {url}": "Pokud nabíječka bere jen šifrovanou adresu: {url}",
   "Reserve it for the Pi in your router (a DHCP reservation), so the charger can always find it.":
     "V routeru ji pro Pi zarezervujte (rezervace DHCP), aby ho nabíječka vždy našla.",
   // freshness and the Pi being unreachable
@@ -1129,10 +1130,13 @@ function renderEmpty() {
   const ip = state.server?.ip, port = state.server?.ocpp_port || 9000;
   const host = ip || location.hostname;
   const url = `ws://${host}:${port}/garage`;
+  const tp = state.server?.tls_ports || [];
+  const tls = tp.length ? `wss://${host}${tp.includes(443) ? "" : ":" + tp[0]}/garage` : "";
   return `<div class="card empty">${t("No charger has connected yet.")}<br><br>
     ${t("In your charger's settings, set the OCPP backend URL to {url}", {url: `<code>${esc(url)}</code>`})}<br>
     <span class="muted">${t("(OCPP 1.6J. The end, garage, is the charger's name: any name works. If your charger adds its own ID to the URL, leave it off: {short})",
       {short: `<code>${esc(`ws://${host}:${port}/`)}</code>`})}</span>
+    ${tls ? `<br><span class="muted">${t("If it only takes an encrypted address: {url}", {url: `<code>${esc(tls)}</code>`})}</span>` : ""}
     ${ip ? `<p class="ip">${t("The Pi's address: {ip}", {ip: `<strong>${esc(ip)}</strong>`})}<br>
       <span class="muted">${t("Reserve it for the Pi in your router (a DHCP reservation), so the charger can always find it.")}</span></p>` : ""}</div>`;
 }

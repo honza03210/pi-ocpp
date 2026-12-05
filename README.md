@@ -89,6 +89,12 @@ In the charger's installer app or web page, set:
   your charger. It can't push out a connected charger that is still responding, but it
   can take the ID while the charger is offline.
 
+If the charger won't take that URL, the Pi also listens on `ws://<pi-ip>/` (port 80)
+and, encrypted, on `wss://<pi-ip>/` (port 443) and `wss://<pi-ip>:9443/`. The `wss`
+listeners use a self-signed certificate that `install.sh` makes in
+`/etc/ocpp-server/tls/`. Most chargers don't check it; one that does won't connect.
+Set `OCPP_EXTRA_PORTS` and `OCPP_TLS_PORTS` empty to turn them off.
+
 The charger should appear in the UI within a few seconds. If it doesn't, check
 `journalctl -u ocpp-server -f`.
 
@@ -208,6 +214,8 @@ pointing at the Pi's local IP.
 | `REMOTE_ID_TAG` | `webui` | idTag used for "Start charging" |
 | `OCPP_CHARGER_PASSWORD` | empty | Require Basic auth from the charger (username = charger id) |
 | `PROFILE_KIND` | `Relative` | Try `Absolute` if your charger rejects limits |
+| `OCPP_EXTRA_PORTS` | empty (`80` from `install.sh`) | More ports for plain `ws://`, comma-separated |
+| `OCPP_TLS_PORTS` | empty (`443,9443` from `install.sh`) | Ports for `wss://`, comma-separated; needs `TLS_CERT` and `TLS_KEY` (default `/etc/ocpp-server/tls/cert.pem` and `key.pem`) |
 | `LIMIT_METHOD` | `auto` | `profile` = charging profiles, `rate` = the `ChargeRate` key, `auto` = the key when the charger has one ([why](#evpartner-e-vision-and-other-chargers-that-ignore-charging-profiles)) |
 | `REAPPLY_LIMIT` | 1 | After the charger reboots: 1 = put the saved limit back, 0 = remove it |
 | `REQUIRE_CLOCK_SYNC` | 1 | Hold limits back until NTP has set the Pi's clock once since boot (see above) |
