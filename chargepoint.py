@@ -2,7 +2,12 @@
 from __future__ import annotations
 
 import asyncio
+import ctypes
+import ctypes.util
 import logging
+import sqlite3
+import sys
+import time
 from collections import deque
 from datetime import datetime, timedelta, timezone
 
@@ -32,11 +37,41 @@ AUTOSTART_KEYS = [
 _background: set[asyncio.Task] = set()
 
 
+def _task_done(task: asyncio.Task) -> None:
+    _background.discard(task)
+    if not task.cancelled() and task.exception() is not None:
+        log.error("background task %s failed", task.get_coro(), exc_info=task.exception())
+
+
 def spawn(coro) -> None:
-    """Run a coroutine in the background (keeps a reference so it isn't GC'd)."""
+    """Run a coroutine in the background (keeps a reference so it isn't GC'd,
+    and logs it if it dies with an exception)."""
     task = asyncio.create_task(coro)
     _background.add(task)
-    task.add_done_callback(_background.discard)
+    task.add_done_callback(_task_done)
+
+
+_libc = None
+
+
+def clock_synced() -> bool | None:
+    """Whether the system clock is NTP-synchronized, from the kernel (adjtimex),
+    which timesyncd, chrony and ntpd all keep up to date. None = can't tell
+    (not Linux). A Raspberry Pi has no clock battery: after a power cut it runs on
+    a stale time until NTP catches up, and a limit's validTo is an absolute time."""
+    global _libc
+    if not sys.platform.startswith("linux"):
+        return None
+    try:
+        if _libc is None:
+            _libc = ctypes.CDLL(ctypes.util.find_library("c") or "libc.so.6", use_errno=True)
+        buf = ctypes.create_string_buffer(1024)  # struct timex with modes = 0: read only
+        state = _libc.adjtimex(buf)
+    except (OSError, AttributeError):
+        return None
+    if state < 0:
+        return None
+    return state != 5  # TIME_ERROR: clock not synchronized
 
 
 class CommandError(Exception):
@@ -62,6 +97,11 @@ def _clean_amps(amps) -> float | int:
 
 
 class Charger(_ChargePoint):
+    # Delays, as class attributes so the tests can shorten them.
+    CONNECT_SETTLE_S = 3.0   # after the socket opens, before we start asking things
+    BOOT_SETTLE_S = 2.0      # after a BootNotification, before re-applying the limit
+    LEASE_TICK_S = 30.0      # how often the lease loop checks whether a renewal is due
+
     def __init__(self, charger_id: str, connection, cfg, store):
         super().__init__(charger_id, connection, response_timeout=cfg.response_timeout)
         self.cfg = cfg
@@ -77,6 +117,10 @@ class Charger(_ChargePoint):
         saved = store.get_setting(self._limit_key)
         self.limit_a = _clean_amps(saved) if saved is not None else None
         self.limit_expires: str | None = None     # when the charger drops the limit on its own
+        self.lease_error: str | None = None       # why the last renewal failed (None = it worked)
+        self._limit_lock = asyncio.Lock()         # one limit change at a time (see renew_limit)
+        self._limit_sent: float | None = None     # monotonic time of the last accepted profile
+        self._boot_pending = False                # a boot arrived; _after_boot decides about the limit
         self._profile_connector = 0               # connector id the charger accepted profiles on
         self.safety: dict | None = None           # result of check_safety()
         for row in store.open_sessions(charger_id):
@@ -115,29 +159,56 @@ class Charger(_ChargePoint):
         }
         log.info("%s booted: %s %s (fw %s)", self.id, charge_point_vendor,
                  charge_point_model, self.info["firmware"])
+        self._boot_pending = True   # until _after_boot has run, the lease loop keeps its hands off
         spawn(self._after_boot())
         return call_result.BootNotification(
             current_time=utcnow(), interval=self.cfg.heartbeat_interval, status="Accepted")
 
     async def _after_boot(self):
-        # A fresh boot may have wiped charging profiles: put our limit back.
-        await asyncio.sleep(2)
-        if self.limit_a is not None and self.cfg.reapply_limit:
-            try:
-                await self.set_limit(self.limit_a)
+        """A fresh boot may have wiped charging profiles: put our limit back
+        (REAPPLY_LIMIT=1), or drop it for good (REAPPLY_LIMIT=0)."""
+        await asyncio.sleep(self.BOOT_SETTLE_S)
+        try:
+            await self._handle_boot_limit()
+        finally:
+            self._boot_pending = False
+
+    async def _handle_boot_limit(self):
+        if self.limit_a is None:
+            return
+        if self.cfg.reapply_limit:
+            if await self.renew_limit():
                 log.info("%s: re-applied %s A limit after boot", self.id, self.limit_a)
-            except CommandError as e:
-                log.warning("%s: could not re-apply limit after boot: %s", self.id, e)
+            return
+        log.info("%s: charger rebooted and REAPPLY_LIMIT=0: removing the %s A limit",
+                 self.id, self.limit_a)
+        try:
+            await self.clear_limit()
+        except CommandError as e:
+            # The charger may still hold the profile; with a lease it expires on its own.
+            log.warning("%s: could not clear the limit after boot (%s); forgetting it anyway", self.id, e)
+            async with self._limit_lock:
+                self._forget_limit()
 
     async def on_connected(self):
-        """Called right after the WebSocket opens: fresh status, safety check, lease loop."""
-        await asyncio.sleep(3)
+        """Called right after the WebSocket opens: lease loop, fresh status, safety check."""
+        # The lease loop must not depend on the checks below: if it doesn't run,
+        # a limit or pause expires on the charger while the Pi is perfectly fine.
+        spawn(self.lease_loop())
+        await asyncio.sleep(self.CONNECT_SETTLE_S)
         try:
             await self.trigger("StatusNotification")
         except CommandError as e:
             log.info("%s: StatusNotification trigger not accepted: %s", self.id, e)
-        await self.check_safety()
-        await self.lease_loop()
+        except Exception:
+            log.exception("%s: StatusNotification trigger failed", self.id)
+        try:
+            await self.check_safety()
+        except Exception:
+            log.exception("%s: safety check failed", self.id)
+
+    def lease_renew_seconds(self) -> float:
+        return max(60.0, self.cfg.limit_lease_minutes * 60 / 4)
 
     async def lease_loop(self):
         """Keep renewing the current limit while we're connected.
@@ -145,19 +216,56 @@ class Charger(_ChargePoint):
         Every limit is sent with a validTo a few minutes/hours ahead (the lease).
         If this server or the Pi dies, nobody renews it, the profile expires on
         the charger and it goes back to full power: the car still gets charged.
+        A failed renewal is retried every LEASE_TICK_S, and nothing short of the
+        connection going away ends this loop.
         """
-        lease = self.cfg.limit_lease_minutes
-        if lease <= 0:
+        if self.cfg.limit_lease_minutes <= 0:
             return
-        every = max(60.0, lease * 60 / 4)
+        await asyncio.sleep(self.CONNECT_SETTLE_S)
         while self.online:
-            if self.limit_a is not None:
-                try:
-                    await self.set_limit(self.limit_a)
-                    log.debug("%s: renewed %s A limit until %s", self.id, self.limit_a, self.limit_expires)
-                except (CommandError, ValueError) as e:
-                    log.warning("%s: could not renew limit lease: %s", self.id, e)
-            await asyncio.sleep(every)
+            try:
+                due = self._limit_sent is None or \
+                    time.monotonic() - self._limit_sent >= self.lease_renew_seconds()
+                if self.limit_a is not None and due and not self._boot_pending:
+                    await self.renew_limit()
+            except Exception:
+                log.exception("%s: limit renewal crashed; retrying", self.id)
+            await asyncio.sleep(self.LEASE_TICK_S)
+
+    async def renew_limit(self) -> bool:
+        """Send the current limit again (lease renewal, re-apply after boot).
+
+        Reads the limit only once it holds the lock, so it can never put back a
+        limit that the user changed or removed while this was waiting."""
+        async with self._limit_lock:
+            amps = self.limit_a
+            if amps is None:
+                return False
+            try:
+                await self._apply_limit(amps)
+            except CommandError as e:
+                if str(e) != self.lease_error:
+                    log.warning("%s: could not renew the %s A limit: %s", self.id, amps, e)
+                self.lease_error = str(e)
+                return False
+            log.debug("%s: renewed %s A limit until %s", self.id, amps, self.limit_expires)
+            return True
+
+    @property
+    def limit_lapsed(self) -> bool:
+        """A limit is set but its lease has run out on the charger (renewals failing)."""
+        if self.limit_a is None or not self.limit_expires:
+            return False
+        return datetime.fromisoformat(self.limit_expires) <= datetime.now(timezone.utc)
+
+    def limit_state(self) -> str | None:
+        if self.limit_a is None:
+            return None
+        if self.limit_lapsed:
+            return "lapsed"      # charger is back at full power
+        if self.cfg.limit_lease_minutes > 0 and not self.limit_expires:
+            return "pending"     # saved, but not (yet) accepted by the charger
+        return "active"
 
     async def check_safety(self) -> dict:
         """Read the charger's configuration and judge whether it will charge without us."""
@@ -222,6 +330,15 @@ class Charger(_ChargePoint):
         }
         if status in ("Available", "Unavailable", "Faulted") and connector_id in self.meter:
             self.meter[connector_id]["power_w"] = 0
+        if status in ("Available", "Unavailable") and connector_id in self.transactions:
+            # No transaction can be running on an idle connector: its StopTransaction
+            # got lost (or is still queued on the charger; if it arrives later it
+            # fills in the real end of the session).
+            tx = self.transactions.pop(connector_id)
+            log.warning("%s: connector %s is %s but session %s was still open; closing it",
+                        self.id, connector_id, status, tx["transaction_id"])
+            self.store.close_session(tx["transaction_id"], kw.get("timestamp") or utcnow(),
+                                     "NoStopReceived")
         return call_result.StatusNotification()
 
     def _tag_status(self, id_tag: str) -> str:
@@ -346,10 +463,23 @@ class Charger(_ChargePoint):
         res = await self._request(call.RemoteStopTransaction(transaction_id=tx["transaction_id"]))
         return self._expect(res)
 
-    async def set_limit(self, amps) -> str:
+    def _check_amps(self, amps) -> float | int:
         amps = _clean_amps(amps)
         if amps != 0 and not (self.cfg.min_amps <= amps <= self.cfg.max_amps):
             raise ValueError(f"limit must be 0 (pause) or {self.cfg.min_amps:g}-{self.cfg.max_amps:g} A")
+        return amps
+
+    async def set_limit(self, amps) -> str:
+        amps = self._check_amps(amps)
+        async with self._limit_lock:
+            return await self._apply_limit(amps)
+
+    async def _apply_limit(self, amps) -> str:
+        """Send the limit to the charger and record it. Caller holds _limit_lock."""
+        lease = self.cfg.limit_lease_minutes
+        if lease > 0 and self.cfg.require_clock_sync and clock_synced() is False:
+            raise CommandError("the Pi's clock isn't synchronized (NTP) yet, so the limit can't "
+                               "get a reliable expiry time; it will be applied once it is")
         profile = {
             "chargingProfileId": PROFILE_ID,
             "stackLevel": 0,
@@ -360,9 +490,9 @@ class Charger(_ChargePoint):
                 "chargingSchedulePeriod": [{"startPeriod": 0, "limit": amps}],
             },
         }
-        if self.cfg.limit_lease_minutes > 0:
+        if lease > 0:
             # Fail-open: the charger drops this limit by itself unless we renew it.
-            valid_to = datetime.now(timezone.utc) + timedelta(minutes=self.cfg.limit_lease_minutes)
+            valid_to = datetime.now(timezone.utc) + timedelta(minutes=lease)
             profile["validTo"] = valid_to.isoformat(timespec="seconds")
         status = None
         # Connector 0 = applies to every connector; some chargers only accept 1.
@@ -378,16 +508,34 @@ class Charger(_ChargePoint):
             raise CommandError(f"charger answered {status}")
         self.limit_a = amps
         self.limit_expires = profile.get("validTo")
-        self.store.set_setting(self._limit_key, str(amps))
-        return status
+        self.lease_error = None
+        self._limit_sent = time.monotonic()
+        problem = self._persist(lambda: self.store.set_setting(self._limit_key, str(amps)))
+        return f"{status} ({problem})" if problem else status
 
-    async def clear_limit(self) -> str:
-        res = await self._request(call.ClearChargingProfile(id=PROFILE_ID))
-        status = self._expect(res, ok=("Accepted", "Unknown"))  # Unknown = nothing to clear
+    def _persist(self, write) -> str | None:
+        """Save to the database without letting a disk error undo what the charger
+        already accepted (a full or read-only SD card is a real possibility on a Pi)."""
+        try:
+            write()
+        except sqlite3.Error as e:
+            log.error("%s: could not save the limit to the database: %s", self.id, e)
+            return f"not saved, it won't survive a restart: {e}"
+        return None
+
+    def _forget_limit(self) -> str | None:
         self.limit_a = None
         self.limit_expires = None
-        self.store.delete_setting(self._limit_key)
-        return status
+        self.lease_error = None
+        self._limit_sent = None
+        return self._persist(lambda: self.store.delete_setting(self._limit_key))
+
+    async def clear_limit(self) -> str:
+        async with self._limit_lock:
+            res = await self._request(call.ClearChargingProfile(id=PROFILE_ID))
+            status = self._expect(res, ok=("Accepted", "Unknown"))  # Unknown = nothing to clear
+            problem = self._forget_limit()
+        return f"{status} ({problem})" if problem else status
 
     async def set_availability(self, operative: bool) -> str:
         res = await self._request(call.ChangeAvailability(
@@ -442,6 +590,8 @@ class Charger(_ChargePoint):
             "charger_status": self.connectors.get(0, {}).get("status"),
             "limit_a": self.limit_a,
             "limit_expires": self.limit_expires,
+            "limit_state": self.limit_state(),
+            "lease_error": self.lease_error,
             "safety": self.safety,
             "connectors": connectors,
         }

@@ -1,6 +1,6 @@
 [Unit]
 Description=OCPP central system and web UI for the EV charger
-After=network-online.target
+After=network-online.target time-sync.target
 Wants=network-online.target
 
 [Service]

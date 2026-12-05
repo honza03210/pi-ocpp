@@ -28,7 +28,7 @@ from aiohttp import web
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
-from chargepoint import Charger, CommandError, spawn, utcnow
+from chargepoint import Charger, CommandError, clock_synced, spawn, utcnow
 from store import Store
 
 log = logging.getLogger("ocpp-server")
@@ -59,6 +59,7 @@ class Config:
     profile_kind: str = "Relative"
     reapply_limit: bool = True
     limit_lease_minutes: int = 60       # 0 = limits never expire (not fail-safe)
+    require_clock_sync: bool = True     # hold limits back until NTP has set the clock
     healthcheck_url: str = ""           # e.g. https://hc-ping.com/<uuid>
     healthcheck_interval: int = 60
     healthcheck_grace: int = 300        # charger may be offline this long before we report failure
@@ -85,6 +86,7 @@ class Config:
             profile_kind=e("PROFILE_KIND", "Relative"),
             reapply_limit=e("REAPPLY_LIMIT", "1") != "0",
             limit_lease_minutes=int(e("LIMIT_LEASE_MINUTES", "60")),
+            require_clock_sync=e("REQUIRE_CLOCK_SYNC", "1") != "0",
             healthcheck_url=e("HEALTHCHECK_URL", "").strip(),
             healthcheck_interval=int(e("HEALTHCHECK_INTERVAL", "60")),
             healthcheck_grace=int(e("HEALTHCHECK_GRACE", "300")),
@@ -142,20 +144,29 @@ class CentralSystem:
         timeout = aiohttp.ClientTimeout(total=20)
         async with aiohttp.ClientSession(timeout=timeout) as session:
             while True:
-                online = any(c.online for c in self.chargers.values())
-                if online:
-                    self._charger_seen = time.monotonic()
-                healthy = online or time.monotonic() - self._charger_seen < self.cfg.healthcheck_grace
-                target = url if healthy else url.rstrip("/") + "/fail"
+                problem = self.health_problem()
+                target = url if problem is None else url.rstrip("/") + "/fail"
                 try:
                     async with session.get(target) as r:
                         ok = r.status < 400
                     self.health = {"configured": True, "last_ping": utcnow(), "ok": ok,
-                                   "reported": "ok" if healthy else "charger offline"}
+                                   "reported": problem or "ok"}
                 except Exception as e:  # network down etc.; try again next round
                     self.health = {"configured": True, "last_ping": utcnow(), "ok": False,
                                    "error": str(e) or type(e).__name__}
                 await asyncio.sleep(self.cfg.healthcheck_interval)
+
+    def health_problem(self) -> str | None:
+        """What to report to the uptime monitor: None = all fine."""
+        online = [c for c in self.chargers.values() if c.online]
+        if online:
+            self._charger_seen = time.monotonic()
+        elif time.monotonic() - self._charger_seen >= self.cfg.healthcheck_grace:
+            return "charger offline"
+        lapsed = [c.id for c in online if c.limit_lapsed]
+        if lapsed:
+            return "limit expired on " + ", ".join(lapsed) + " (renewal failing)"
+        return None
 
     # Called by websockets before the handshake completes.
     def process_request(self, connection, request):
@@ -190,6 +201,8 @@ class CentralSystem:
         if old is not None:
             # Charger reconnected: carry over what we knew, drop the stale socket.
             cp.info, cp.meter, cp.connectors = old.info, old.meter, old.connectors
+            # The profile on the charger is the one the old connection sent.
+            cp.limit_a, cp.limit_expires, cp.lease_error = old.limit_a, old.limit_expires, old.lease_error
             cp.events.extend(old.events)
             if old.online:
                 old.online = False
@@ -229,7 +242,8 @@ def build_web_app(cs: CentralSystem) -> web.Application:
             "chargers": [c.to_dict() for c in sorted(cs.chargers.values(), key=lambda c: c.id)],
             "sessions": cs.store.recent_sessions(20),
             "limits": {"min_amps": cfg.min_amps, "max_amps": cfg.max_amps},
-            "failsafe": {"lease_minutes": cfg.limit_lease_minutes, "health": cs.health},
+            "failsafe": {"lease_minutes": cfg.limit_lease_minutes, "health": cs.health,
+                         "clock_synced": clock_synced() if cfg.require_clock_sync else None},
             "server_time": utcnow(),
         })
 

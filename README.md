@@ -120,6 +120,16 @@ Also check the charger's clock: `validTo` is an absolute time, and the server se
 charger's clock on every boot (BootNotification). A charger with a badly wrong clock
 would expire limits too early or too late.
 
+The Pi's clock matters too. A Raspberry Pi has no clock battery, so after a power cut
+it runs on a stale time until NTP syncs. Until then the server holds every limit back:
+the charger stays at full power and the UI shows the limit as "not applied yet". It is
+sent as soon as the clock is synchronized. If the Pi can't reach an NTP server, run
+one on your LAN, or set `REQUIRE_CLOCK_SYNC=0` if you're sure the clock is right.
+
+If renewing a limit fails, the server retries every 30 s. The Overnight safety panel
+shows the error, and once the lease on the charger has run out, the health check
+reports a failure.
+
 A session that's already running keeps going if the Pi crashes. The charger reports
 the meter data once the Pi is back.
 
@@ -149,7 +159,8 @@ pointing at the Pi's local IP.
 | `REMOTE_ID_TAG` | `webui` | idTag used for "Start charging" |
 | `OCPP_CHARGER_PASSWORD` | empty | Require Basic auth from the charger |
 | `PROFILE_KIND` | `Relative` | Try `Absolute` if your charger rejects limits |
-| `REAPPLY_LIMIT` | 1 | Re-send the saved limit after the charger reboots |
+| `REAPPLY_LIMIT` | 1 | After the charger reboots: 1 = put the saved limit back, 0 = remove it |
+| `REQUIRE_CLOCK_SYNC` | 1 | Hold limits back until NTP has set the Pi's clock (see below) |
 | `HEARTBEAT_INTERVAL` | 60 | Seconds, sent to the charger on boot |
 | `LIMIT_LEASE_MINUTES` | 60 | Limits/pauses expire on the charger this long after the Pi stops renewing them (0 = never, not fail-safe) |
 | `HEALTHCHECK_URL` | empty | Uptime monitor ping URL (e.g. healthchecks.io) for phone alerts |
@@ -184,6 +195,14 @@ All endpoints use the same Basic auth as the UI. POST bodies must be `applicatio
 Example: `curl -u admin:PASSWORD -H 'Content-Type: application/json' -d '{"amps":10}' http://pi:8080/api/chargers/garage/limit`
 
 This lets you script things like solar-surplus charging from cron or Home Assistant.
+
+## Tests
+
+The tests run the real server against the simulated charger:
+
+```bash
+venv/bin/python -m unittest discover -s tests -v
+```
 
 ## Limits
 

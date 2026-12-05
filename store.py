@@ -51,6 +51,13 @@ class Store:
             (stop_ts, meter_stop, reason, tx_id))
         self._db.commit()
 
+    def close_session(self, tx_id: int, stop_ts: str, reason: str) -> None:
+        """End a session whose StopTransaction never arrived (energy unknown)."""
+        self._db.execute(
+            "UPDATE sessions SET stop_ts = ?, stop_reason = ? WHERE id = ? AND stop_ts IS NULL",
+            (stop_ts, reason, tx_id))
+        self._db.commit()
+
     def open_sessions(self, charger_id: str) -> list[dict]:
         rows = self._db.execute(
             "SELECT * FROM sessions WHERE charger_id = ? AND stop_ts IS NULL", (charger_id,))

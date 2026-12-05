@@ -189,6 +189,12 @@ function renderSafety(c, fs) {
   else rows.push(["warn", "Couldn't tell whether it starts charging on plug-in without the Pi. Look for a free-charging / autostart mode in the charger's app, then test it (see README)."]);
   if (s && s.offline_rfid != null)
     rows.push(s.offline_rfid ? ["ok", "RFID card works while the Pi is down"] : ["warn", "RFID card may not work while the Pi is down"]);
+  if (c.limit_state === "lapsed")
+    rows.push(["bad", `The ${c.limit_a} A limit expired on the charger at ${fmtClock(c.limit_expires)}: it's charging at full power. Renewal fails: ${esc(c.lease_error || "unknown error")}`]);
+  else if (c.limit_a != null && c.lease_error)
+    rows.push(["warn", `Couldn't renew the ${c.limit_a} A limit (retrying): ${esc(c.lease_error)}`]);
+  if (fs.clock_synced === false)
+    rows.push(["bad", "The Pi's clock isn't synchronized (NTP), so limits are held back until it is"]);
   if (fs.lease_minutes > 0)
     rows.push(["ok", `Limits and pauses expire ${fs.lease_minutes} min after the Pi stops${c.limit_expires ? ` <span class="muted">(current one: ${fmtClock(c.limit_expires)} unless renewed)</span>` : ""}`]);
   else rows.push(["bad", "Limits never expire: a pause stays on if the Pi dies (LIMIT_LEASE_MINUTES=0)"]);
@@ -253,7 +259,9 @@ function renderCharger(c, limits) {
     <div class="limit">
       <div class="row between">
         <span>Current limit</span>
-        <span class="muted">active: <b>${c.limit_a == null ? "none (charger max)" : c.limit_a === 0 ? "0 A (paused)" : c.limit_a + " A"}</b></span>
+        <span class="muted">active: <b>${c.limit_a == null ? "none (charger max)" : c.limit_a === 0 ? "0 A (paused)" : c.limit_a + " A"}</b>${
+          {lapsed: ` <span style="color:var(--bad)">expired, charger at full power</span>`,
+           pending: ` <span style="color:var(--warn)">not applied yet</span>`}[c.limit_state] || ""}</span>
       </div>
       <div class="row" style="margin-top:8px">
         <input type="range" min="${limits.min_amps}" max="${limits.max_amps}" step="1" value="${sliderVal}" data-slider="${esc(c.id)}" ${online ? "" : "disabled"}>
