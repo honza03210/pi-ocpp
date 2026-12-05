@@ -56,6 +56,8 @@ and run the script again. Your settings and database are kept.
 
 Edit `/etc/ocpp-server.env` to change settings (at least set `MAX_AMPS` to what your
 charger and circuit are rated for), then run `sudo systemctl restart ocpp-server`.
+An empty value means the default. If a setting is invalid, the server logs every bad
+one and stops without restarting (see `journalctl -u ocpp-server`).
 
 Useful commands:
 
@@ -76,7 +78,11 @@ In the charger's installer app or web page, set:
 - **Charge point ID:** anything, e.g. `garage`. Many chargers append it to the URL
   themselves. If yours doesn't, use `ws://<pi-ip>:9000/garage`.
 - If you set `OCPP_CHARGER_PASSWORD`, enter the same password in the charger
-  (Basic auth / security profile 1).
+  (Basic auth / security profile 1). The username must be the charge point ID, as the
+  OCPP standard says. Most chargers send that by themselves.
+- Recommended: set a password. Without one, any device on your network can connect as
+  your charger. It can't push out a connected charger that is still responding, but it
+  can take the ID while the charger is offline.
 
 The charger should appear in the UI within a few seconds. If it doesn't, check
 `journalctl -u ocpp-server -f`.
@@ -153,23 +159,24 @@ pointing at the Pi's local IP.
 | `UI_USER` / `UI_PASSWORD` | `admin` / generated | Web UI login |
 | `MIN_AMPS` / `MAX_AMPS` | 6 / 16 | Range of the limit slider (0 A = pause is always allowed) |
 | `OCPP_PORT` / `WEB_PORT` | 9000 / 8080 | Ports |
-| `DB_PATH` | `ocpp.db` | SQLite file |
-| `ALLOWED_CHARGERS` | empty (any) | Comma-separated charger ids to accept |
+| `DB_PATH` | `ocpp.db` (under systemd: `/var/lib/ocpp-server/ocpp.db`) | SQLite file |
+| `ALLOWED_CHARGERS` | empty (any, up to 10) | Comma-separated charger ids to accept |
 | `ALLOWED_TAGS` | empty (any) | Comma-separated RFID tags to accept |
 | `REMOTE_ID_TAG` | `webui` | idTag used for "Start charging" |
-| `OCPP_CHARGER_PASSWORD` | empty | Require Basic auth from the charger |
+| `OCPP_CHARGER_PASSWORD` | empty | Require Basic auth from the charger (username = charger id) |
 | `PROFILE_KIND` | `Relative` | Try `Absolute` if your charger rejects limits |
 | `REAPPLY_LIMIT` | 1 | After the charger reboots: 1 = put the saved limit back, 0 = remove it |
 | `REQUIRE_CLOCK_SYNC` | 1 | Hold limits back until NTP has set the Pi's clock (see below) |
 | `HEARTBEAT_INTERVAL` | 60 | Seconds, sent to the charger on boot |
 | `LIMIT_LEASE_MINUTES` | 60 | Limits/pauses expire on the charger this long after the Pi stops renewing them (0 = never, not fail-safe) |
 | `HEALTHCHECK_URL` | empty | Uptime monitor ping URL (e.g. healthchecks.io) for phone alerts |
-| `HEALTHCHECK_INTERVAL` / `HEALTHCHECK_GRACE` | 60 / 300 | Ping every N s; report failure when no charger has been connected for N s |
+| `HEALTHCHECK_INTERVAL` / `HEALTHCHECK_GRACE` | 60 / 300 | Ping every N s; report a failure when a charger (any in `ALLOWED_CHARGERS`, or any that connected since the server started) has been offline for N s |
 
 ## How the current limit works
 
 "Apply limit" sends a `SetChargingProfile` with a `TxDefaultProfile` (profile id 1,
-stack level 0) on connector 0, falling back to connector 1 if the charger only accepts that. The
+stack level 0) on connector 0. If the charger refuses that, it sends the profile to each
+connector separately, so none is left unlimited. The
 limit is saved and re-sent when the charger reboots. "Remove limit" clears that profile,
 and the charger goes back to its own maximum. The charger never goes above its hardware
 setting, and the car never draws more than its onboard charger can handle.

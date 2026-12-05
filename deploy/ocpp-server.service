@@ -11,6 +11,8 @@ EnvironmentFile=/etc/ocpp-server.env
 ExecStart=/opt/ocpp-server/venv/bin/python app.py
 Restart=always
 RestartSec=5
+# Exit code 78 = a bad setting in /etc/ocpp-server.env: restarting won't help.
+RestartPreventExitStatus=78
 # The app pings systemd every 10 s; if it hangs, systemd kills and restarts it.
 Type=notify
 NotifyAccess=main

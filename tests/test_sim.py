@@ -25,6 +25,7 @@ import chargepoint  # noqa: E402
 from app import CentralSystem, Config  # noqa: E402
 from chargepoint import Charger, CommandError  # noqa: E402
 from sim_charger import HARDWARE_MAX_A, SimCharger, Wallbox, now  # noqa: E402
+from store import AsyncStore, Store  # noqa: E402
 
 CID = "SIM1"
 REAL_CLOCK_SYNCED = chargepoint.clock_synced   # before the tests patch it
@@ -43,14 +44,15 @@ class RecordingSim(SimCharger):
         self.ops: list[tuple] = []
         self.delay = 0.0
         self.reject_profiles = False
+        self.reject_connector_0 = False   # like chargers that only take per-connector profiles
 
     @on("SetChargingProfile")
     async def on_set_profile(self, connector_id, cs_charging_profiles):
         await asyncio.sleep(self.delay)
-        if self.reject_profiles:
+        if self.reject_profiles or (self.reject_connector_0 and connector_id == 0):
             return call_result.SetChargingProfile(status="Rejected")
         res = await super().on_set_profile(connector_id, cs_charging_profiles)
-        self.ops.append(("set", self.box.limit_a, self.box.limit_valid_to))
+        self.ops.append(("set", self.box.limit_a, self.box.limit_valid_to, connector_id))
         return res
 
     @on("ClearChargingProfile")
@@ -100,77 +102,80 @@ class SimTestCase(unittest.IsolatedAsyncioTestCase):
             self.server.close()
             await self.server.wait_closed()
         if self.cs is not None:
-            self.cs.store._db.close()
+            self.cs.store.close()
         self.tmp.cleanup()
 
     async def start_server(self, **cfg) -> CentralSystem:
-        from store import Store
         config = Config(db_path=self.db_path, ui_password="x", response_timeout=5, **cfg)
-        self.cs = CentralSystem(config, Store(self.db_path))
+        self.cs = CentralSystem(config, AsyncStore(Store(self.db_path)))
         self.server = await serve(self.cs.handle_charger, "127.0.0.1", 0,
                                   select_subprotocol=self.cs.select_subprotocol,
                                   process_request=self.cs.process_request)
         self.port = self.server.sockets[0].getsockname()[1]
         return self.cs
 
-    async def connect_sim(self, boot=True, box: Wallbox | None = None) -> RecordingSim:
-        ws = await connect(f"ws://127.0.0.1:{self.port}/{CID}", subprotocols=["ocpp1.6"])
+    async def connect_sim(self, boot=True, box: Wallbox | None = None, cid=CID, **kw) -> RecordingSim:
+        ws = await connect(f"ws://127.0.0.1:{self.port}/{cid}", subprotocols=["ocpp1.6"], **kw)
         self.sockets.append(ws)
         box = box or Wallbox()
-        sim = RecordingSim(CID, ws, box)
+        sim = RecordingSim(cid, ws, box)
         box.cp = sim
         task = asyncio.create_task(sim.start())
         self.addCleanup(task.cancel)
         await (sim.boot() if boot else sim.send_status())
-        await eventually(lambda: CID in self.cs.chargers, what="charger registered")
+        await eventually(lambda: cid in self.cs.chargers, what="charger registered")
         return sim
 
     @property
     def charger(self) -> Charger:
         return self.cs.chargers[CID]
 
-    def session_row(self, tx_id: int) -> dict:
-        row = self.cs.store._db.execute("SELECT * FROM sessions WHERE id = ?", (tx_id,)).fetchone()
-        return dict(row)
+    async def session_row(self, tx_id: int) -> dict:
+        return await self.cs.store.get_session(tx_id)
 
-    def seed(self, *, limit=None, open_session=False) -> None:
-        """Put state in the database as a previous server run would have left it."""
-        from store import Store
+    async def saved_limit(self) -> str | None:
+        return await self.cs.store.get_setting(f"limit_a:{CID}")
+
+    def seed(self, *, limit=None, open_session=False) -> int | None:
+        """Put state in the database as a previous server run would have left it.
+        Returns the id of the open session, if one was asked for."""
         store = Store(self.db_path)
+        tx_id = None
         if limit is not None:
             store.set_setting(f"limit_a:{CID}", str(limit))
         if open_session:
-            store.start_session(CID, 1, "webui", "2026-01-01T00:00:00+00:00", 1000)
-        store._db.close()
+            tx_id, _ = store.start_session(CID, 1, "webui", "2026-01-01T00:00:00+00:00", 1000)
+        store.close()
+        return tx_id
 
 
 class StaleSessionTests(SimTestCase):
     """1. A session whose StopTransaction never arrived must not block the charger."""
 
     async def test_idle_connector_closes_stale_session_and_start_works(self):
-        self.seed(open_session=True)
+        stale = self.seed(open_session=True)
         await self.start_server()
         sim = await self.connect_sim()   # the simulator reports connector 1 Available
         await eventually(lambda: not self.charger.transactions, what="stale session closed")
-        row = self.session_row(1)
+        row = await self.session_row(stale)
         self.assertEqual(row["stop_reason"], "NoStopReceived")
         self.assertIsNotNone(row["stop_ts"])
         self.assertIsNone(self.charger.to_dict()["connectors"][0]["session"])
 
         self.assertEqual(await self.charger.remote_start(1), "Accepted")
         await eventually(lambda: 1 in self.charger.transactions, what="new session")
-        self.assertEqual(self.charger.transactions[1]["transaction_id"], 2)
+        self.assertEqual(self.charger.transactions[1]["transaction_id"], stale + 1)
         self.assertEqual(await self.charger.remote_stop(1), "Accepted")
         await eventually(lambda: sim.box.tx_id is None, what="session stopped")
 
     async def test_late_stop_transaction_still_fills_in_the_session(self):
-        self.seed(open_session=True)
+        stale = self.seed(open_session=True)
         await self.start_server()
         sim = await self.connect_sim()
         await eventually(lambda: not self.charger.transactions, what="stale session closed")
         await sim.call(call.StopTransaction(meter_stop=1500, timestamp=now(),
-                                            transaction_id=1, reason="EVDisconnected"))
-        row = self.session_row(1)
+                                            transaction_id=stale, reason="EVDisconnected"))
+        row = await self.session_row(stale)
         self.assertEqual(row["meter_stop"], 1500)
         self.assertEqual(row["stop_reason"], "EVDisconnected")
 
@@ -195,7 +200,7 @@ class ReapplyTests(SimTestCase):
         await asyncio.sleep(0.3)   # give the lease loop a chance to (wrongly) send it
         self.assertEqual(sim.sets(), [])
         self.assertIn(("clear",), sim.ops)
-        self.assertIsNone(self.cs.store.get_setting(f"limit_a:{CID}"))
+        self.assertIsNone(await self.saved_limit())
 
     async def test_reapply_on_sends_limit_once_after_boot(self):
         self.seed(limit=10)
@@ -232,7 +237,7 @@ class LimitRaceTests(SimTestCase):
         await self.charger.clear_limit()
         await renewal
         self.assertIsNone(self.charger.limit_a)
-        self.assertIsNone(self.cs.store.get_setting(f"limit_a:{CID}"))
+        self.assertIsNone(await self.saved_limit())
         self.assertEqual(self.sim.ops[-1], ("clear",))
         self.assertEqual(self.sim.box.limit_a, HARDWARE_MAX_A)
 
@@ -242,7 +247,7 @@ class LimitRaceTests(SimTestCase):
         await self.charger.set_limit(8)
         await renewal
         self.assertEqual(self.charger.limit_a, 8)
-        self.assertEqual(self.cs.store.get_setting(f"limit_a:{CID}"), "8")
+        self.assertEqual(await self.saved_limit(), "8")
         self.assertEqual(self.sim.box.limit_a, 8)
 
     async def test_renewal_queued_behind_remove_sends_nothing(self):

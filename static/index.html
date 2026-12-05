@@ -195,6 +195,8 @@ function renderSafety(c, fs) {
     rows.push(["warn", `Couldn't renew the ${c.limit_a} A limit (retrying): ${esc(c.lease_error)}`]);
   if (fs.clock_synced === false)
     rows.push(["bad", "The Pi's clock isn't synchronized (NTP), so limits are held back until it is"]);
+  if (!fs.charger_auth)
+    rows.push(["warn", "Any device on your network can connect as this charger (set OCPP_CHARGER_PASSWORD)"]);
   if (fs.lease_minutes > 0)
     rows.push(["ok", `Limits and pauses expire ${fs.lease_minutes} min after the Pi stops${c.limit_expires ? ` <span class="muted">(current one: ${fmtClock(c.limit_expires)} unless renewed)</span>` : ""}`]);
   else rows.push(["bad", "Limits never expire: a pause stays on if the Pi dies (LIMIT_LEASE_MINUTES=0)"]);
@@ -442,7 +444,7 @@ async function loadLog() {
     const pre = document.getElementById("log-body");
     const atBottom = pre.parentElement.scrollTop + pre.parentElement.clientHeight >= pre.parentElement.scrollHeight - 20;
     pre.innerHTML = r.result.map(ev =>
-      `<span class="${ev.dir}">${new Date(ev.ts).toLocaleTimeString()} ${ev.dir === "tx" ? "→" : "←"} ${esc(ev.msg)}</span>`).join("\n") || "No traffic yet.";
+      `<span class="${ev.dir}">${new Date(ev.ts).toLocaleTimeString()} ${{tx: "→", rx: "←"}[ev.dir] || "•"} ${esc(ev.msg)}</span>`).join("\n") || "No traffic yet.";
     if (atBottom) pre.parentElement.scrollTop = pre.parentElement.scrollHeight;
   } catch (e) {
     document.getElementById("log-body").textContent = "Could not load log: " + e.message;
