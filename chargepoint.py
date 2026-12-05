@@ -225,6 +225,8 @@ class Charger(_ChargePoint):
     CLOCK_SET_EVERY_S = 3600.0  # at most this often, ask the charger to take our time
     BOOT_SETTLE_S = 2.0      # after a BootNotification, before re-applying the limit
     BOOT_WAIT_S = 15.0       # after connecting, how long to wait for a BootNotification before asking things
+    TRIGGER_SETTLE_S = 2.0   # after asking for a StatusNotification, before the next request
+    SAFETY_RETRY_S = 5.0     # a safety check that got no answer is tried once more after this
     LEASE_TICK_S = 30.0      # how often the lease loop checks whether a renewal is due
 
     def __init__(self, charger_id: str, connection, cfg, store):
@@ -253,6 +255,7 @@ class Charger(_ChargePoint):
         self._limit_sent: float | None = None     # monotonic time of the last accepted profile
         self._boot_pending = False                # a boot arrived; _after_boot decides about the limit
         self._booted = asyncio.Event()            # a BootNotification arrived on this connection
+        self._config_read = False                 # GetConfiguration answered on this connection
         self._profile_targets: tuple[int, ...] = (0,)  # connector ids the charger accepted profiles on
         self.num_connectors: int | None = None    # from the NumberOfConnectors configuration key
         self.safety: dict | None = None           # result of check_safety()
@@ -391,21 +394,32 @@ class Charger(_ChargePoint):
                 await self._forget_limit()
 
     async def on_connected(self):
-        """Called right after the WebSocket opens: lease loop, fresh status, safety check."""
-        # The lease loop must not depend on the checks below: if it doesn't run,
-        # a limit or pause expires on the charger while the Pi is perfectly fine.
-        spawn(self.lease_loop())
-        await self._wait_for_boot()
+        """Called right after the WebSocket opens: fresh status, safety check, then
+        the lease loop. One request at a time: the evpartner e-Vision drops a request
+        that arrives while it waits for the answer to one of its own messages."""
         try:
-            await self.trigger("StatusNotification")
-        except CommandError as e:
-            log.info("%s: StatusNotification trigger not accepted: %s", self.id, e)
-        except Exception:
-            log.exception("%s: StatusNotification trigger failed", self.id)
-        try:
-            await self.check_safety()
-        except Exception:
-            log.exception("%s: safety check failed", self.id)
+            await self._wait_for_boot()
+            try:
+                await self.trigger("StatusNotification")
+                await asyncio.sleep(self.TRIGGER_SETTLE_S)   # let it send that status first
+            except CommandError as e:
+                log.info("%s: StatusNotification trigger not accepted: %s", self.id, e)
+            except Exception:
+                log.exception("%s: StatusNotification trigger failed", self.id)
+            for attempt in (1, 2):
+                try:
+                    result = await self.check_safety()
+                except Exception:
+                    log.exception("%s: safety check failed", self.id)
+                    break
+                if not result["error"] or attempt == 2 or not self.online:
+                    break
+                log.info("%s: safety check got no answer (%s); trying once more", self.id, result["error"])
+                await asyncio.sleep(self.SAFETY_RETRY_S)
+        finally:
+            # The lease loop must run whatever happened above: if it doesn't, a
+            # limit or pause expires on the charger while the Pi is perfectly fine.
+            spawn(self.lease_loop())
 
     async def _wait_for_boot(self) -> None:
         """Before the first request: some chargers (the evpartner e-Vision) silently
@@ -427,9 +441,9 @@ class Charger(_ChargePoint):
         If this server or the Pi dies, nobody renews it, the profile expires on
         the charger and it goes back to full power: the car still gets charged.
         A failed renewal is retried every LEASE_TICK_S, and nothing short of the
-        connection going away ends this loop.
+        connection going away ends this loop. Started by on_connected, after the
+        connect-time checks.
         """
-        await self._wait_for_boot()
         while self.online:
             try:
                 await self.end_pause_if_due()
@@ -1093,7 +1107,8 @@ class Charger(_ChargePoint):
             return self._method
         if self._method is None:
             try:
-                await self.get_configuration()       # finds rate_key
+                if not self._config_read:            # the connect-time check usually has read it
+                    await self.get_configuration()   # finds rate_key
             except CommandError as e:
                 log.info("%s: could not read the configuration (%s); limiting with charging profiles", self.id, e)
                 return "profile"                    # decided again next time
@@ -1199,6 +1214,7 @@ class Charger(_ChargePoint):
                 except (TypeError, ValueError):
                     pass
         self.free_vend_tags = free_vend
+        self._config_read = True
         return {"keys": keys, "unknown": res.unknown_key or []}
 
     async def change_configuration(self, key: str, value: str) -> str:

@@ -85,6 +85,8 @@ class SimTestCase(unittest.IsolatedAsyncioTestCase):
             mock.patch.object(Charger, "CONNECT_SETTLE_S", 0.05),
             mock.patch.object(Charger, "BOOT_SETTLE_S", 0.05),
             mock.patch.object(Charger, "BOOT_WAIT_S", 0.3),
+            mock.patch.object(Charger, "TRIGGER_SETTLE_S", 0.02),
+            mock.patch.object(Charger, "SAFETY_RETRY_S", 0.05),
             mock.patch.object(Charger, "LEASE_TICK_S", 0.05),
             mock.patch.object(Charger, "lease_renew_seconds", lambda _self: self.lease_renew_s),
             mock.patch("chargepoint.clock_synced", return_value=True),
