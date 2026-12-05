@@ -74,6 +74,25 @@ sudo systemctl status ocpp-server
 
 Give the Pi a fixed IP address (a DHCP reservation in your router) so the charger's URL keeps working.
 
+### Updating
+
+From a copy of this repository on another computer, without logging in to the Pi:
+
+```bash
+git archive HEAD | ssh pi@<pi-ip> sudo ocpp-update
+```
+
+`install.sh` puts `ocpp-update` in `/usr/local/sbin`. To run it without typing the
+Pi's password, allow only that command for your user, once:
+
+```bash
+echo "$USER ALL=(root) NOPASSWD: /usr/local/sbin/ocpp-update" | sudo tee /etc/sudoers.d/ocpp-update
+sudo chmod 440 /etc/sudoers.d/ocpp-update
+```
+
+Whoever can log in as that user can then install code that runs as root, so keep
+that login to SSH keys.
+
 ## 3. Point the charger at the Pi
 
 In the charger's installer app or web page, set:

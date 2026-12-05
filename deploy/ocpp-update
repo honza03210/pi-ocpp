@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Update the OCPP server from a source archive on standard input:
+#   git archive HEAD | ssh honza@charge.local sudo ocpp-update
+# To run it without a password, allow just this command for your user (once):
+#   echo "$USER ALL=(root) NOPASSWD: /usr/local/sbin/ocpp-update" | sudo tee /etc/sudoers.d/ocpp-update
+#   sudo chmod 440 /etc/sudoers.d/ocpp-update
+# The archive is unpacked in a folder only root can reach (not /tmp, where
+# another user could swap files before install.sh runs as root).
+set -euo pipefail
+if [ "$(id -u)" -ne 0 ]; then
+  echo "Please run with sudo" >&2
+  exit 1
+fi
+dir="$(mktemp -d /root/ocpp-update.XXXXXX)"
+trap 'rm -rf "$dir"' EXIT
+tar -x -C "$dir" --no-same-owner
+if [ ! -f "$dir/deploy/install.sh" ]; then
+  echo "The archive has no deploy/install.sh: nothing installed" >&2
+  exit 1
+fi
+bash "$dir/deploy/install.sh"

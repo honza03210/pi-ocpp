@@ -23,6 +23,7 @@ echo "==> Copying code to $DEST"
 install -d "$DEST" "$DEST/static"
 install -m 644 "$SRC"/app.py "$SRC"/chargepoint.py "$SRC"/store.py "$SRC"/tariff.py "$SRC"/sim_charger.py "$SRC"/requirements.txt "$DEST"/
 install -m 644 "$SRC"/static/* "$DEST"/static/      # the page, the app manifest and its icons
+install -m 755 "$SRC"/deploy/ocpp-update /usr/local/sbin/ocpp-update   # later updates over ssh
 
 echo "==> Creating Python environment"
 # A fresh venv on every run, in its own folder: it matches the system Python (an
