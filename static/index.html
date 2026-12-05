@@ -54,6 +54,19 @@
   .limit { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 14px; }
   input[type=range] { flex: 1; min-width: 160px; accent-color: var(--accent); }
   .amps { font-weight: 650; min-width: 52px; text-align: right; font-variant-numeric: tabular-nums; }
+  details.safety { margin-top: 12px; border-radius: 10px; padding: 10px 12px; background: var(--bg); }
+  details.safety summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+  details.safety.ok summary { color: var(--ok); }
+  details.safety.warn summary { color: var(--warn); }
+  details.safety.bad summary { color: var(--bad); }
+  details.safety ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; font-size: 14px; }
+  details.safety li { display: flex; gap: 8px; }
+  details.safety li .i { width: 1.2em; flex: none; text-align: center; font-weight: 700; }
+  details.safety li.ok .i { color: var(--ok); }
+  details.safety li.warn .i { color: var(--warn); }
+  details.safety li.bad .i { color: var(--bad); }
+  details.safety li.pending .i { color: var(--muted); }
+  details.safety .row { margin-top: 10px; }
   details.more { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
   details.more summary { cursor: pointer; color: var(--muted); font-size: 14px; }
   details.more .row { margin-top: 10px; }
@@ -123,6 +136,7 @@ const draftLimit = {};       // charger id -> slider value the user picked
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmtKW = w => w == null ? "–" : (w / 1000).toFixed(w >= 10000 ? 1 : 2) + " kW";
 const fmtKWh = wh => wh == null ? "–" : (wh / 1000).toFixed(2) + " kWh";
+const fmtClock = iso => iso ? new Date(iso).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) : "–";
 const fmtTime = iso => iso ? new Date(iso).toLocaleString([], {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit"}) : "–";
 function fmtDur(a, b) {
   if (!a) return "–";
@@ -164,6 +178,39 @@ function toast(msg, err = false) {
 }
 
 // ---- rendering --------------------------------------------------------------
+const safetyOpen = {};       // charger id -> user opened/closed the safety panel
+function renderSafety(c, fs) {
+  const s = c.safety, rows = [];
+  if (!c.online && !s) rows.push(["pending", "Charger is offline; safety not checked yet."]);
+  else if (!s) rows.push(["pending", "Checking whether the charger charges without the Pi…"]);
+  else if (s.error) rows.push(["warn", `Couldn't read the charger's settings: ${esc(s.error)}`]);
+  else if (s.autostart === "yes") rows.push(["ok", `Starts charging on plug-in without the Pi <span class="muted">(${esc(s.autostart_key)})</span>`]);
+  else if (s.autostart === "no") rows.push(["bad", `Won't start charging on plug-in without the Pi <span class="muted">(${esc(s.autostart_key)})</span>`]);
+  else rows.push(["warn", "Couldn't tell whether it starts charging on plug-in without the Pi. Look for a free-charging / autostart mode in the charger's app, then test it (see README)."]);
+  if (s && s.offline_rfid != null)
+    rows.push(s.offline_rfid ? ["ok", "RFID card works while the Pi is down"] : ["warn", "RFID card may not work while the Pi is down"]);
+  if (fs.lease_minutes > 0)
+    rows.push(["ok", `Limits and pauses expire ${fs.lease_minutes} min after the Pi stops${c.limit_expires ? ` <span class="muted">(current one: ${fmtClock(c.limit_expires)} unless renewed)</span>` : ""}`]);
+  else rows.push(["bad", "Limits never expire: a pause stays on if the Pi dies (LIMIT_LEASE_MINUTES=0)"]);
+  const h = fs.health;
+  if (!h.configured) rows.push(["warn", "No phone alert when the Pi goes down (set HEALTHCHECK_URL)"]);
+  else if (!h.last_ping) rows.push(["pending", "Uptime monitor not pinged yet"]);
+  else if (!h.ok) rows.push(["warn", `Uptime monitor ping failing: ${esc(h.error || "monitor answered with an error")}`]);
+  else if (h.reported !== "ok") rows.push(["warn", `Uptime monitor alerted: ${esc(h.reported)}`]);
+  else rows.push(["ok", `Phone alert armed (uptime monitor pinged ${fmtClock(h.last_ping)})`]);
+
+  const worst = rows.some(r => r[0] === "bad") ? "bad" : rows.some(r => r[0] !== "ok") ? "warn" : "ok";
+  const open = safetyOpen[c.id] ?? worst !== "ok";
+  const icon = {ok: "✓", warn: "!", bad: "✕", pending: "…"};
+  const fixes = (s?.fixes || []).map(f =>
+    `<button class="primary" data-act="fix" data-cid="${esc(c.id)}" data-key="${esc(f.key)}" data-value="${esc(f.value)}" ${c.online ? "" : "disabled"}>${esc(f.label)}</button>`).join("");
+  return `<details class="safety ${worst}" data-safety="${esc(c.id)}" ${open ? "open" : ""}>
+    <summary>${worst === "ok" ? "✓ Overnight safety: car charges even if the Pi dies" : "⚠ Overnight safety: needs attention"}</summary>
+    <ul>${rows.map(([k, t]) => `<li class="${k}"><span class="i">${icon[k]}</span><span>${t}</span></li>`).join("")}</ul>
+    <div class="row">${fixes}<button data-act="safety-check" data-cid="${esc(c.id)}" ${c.online ? "" : "disabled"}>Re-check</button></div>
+  </details>`;
+}
+
 function renderCharger(c, limits) {
   const online = c.online;
   const name = c.info.vendor ? `${esc(c.info.vendor)} ${esc(c.info.model)}` : "";
@@ -201,6 +248,7 @@ function renderCharger(c, limits) {
       </div>
     </div>
     ${c.charger_status === "Unavailable" ? `<p class="muted" style="color:var(--warn)">Charger is disabled (Unavailable).</p>` : ""}
+    ${renderSafety(c, state.failsafe)}
     ${conns}
     <div class="limit">
       <div class="row between">
@@ -297,11 +345,14 @@ document.getElementById("chargers").addEventListener("input", e => {
 document.getElementById("chargers").addEventListener("change", e => {
   if (e.target.dataset.slider != null) e.target.blur();
 });
-document.getElementById("chargers").addEventListener("toggle", e => {
-  const id = e.target.dataset.more;
-  if (id == null) return;
-  e.target.open ? openMore.add(id) : openMore.delete(id);
-}, true);
+document.getElementById("chargers").addEventListener("click", e => {
+  // Remember panels the user opened/closed by hand across re-renders.
+  const summary = e.target.closest("summary");
+  if (!summary) return;
+  const d = summary.parentElement, willOpen = !d.open;
+  if (d.dataset.more != null) willOpen ? openMore.add(d.dataset.more) : openMore.delete(d.dataset.more);
+  if (d.dataset.safety != null) safetyOpen[d.dataset.safety] = willOpen;
+});
 
 document.getElementById("chargers").addEventListener("click", e => {
   const btn = e.target.closest("button[data-act]");
@@ -330,6 +381,13 @@ document.getElementById("chargers").addEventListener("click", e => {
     case "reset-hard":
       if (!confirm("Hard reset the charger? A running session will be stopped.")) return;
       return run(btn, "Hard reset", base + "/reset", {hard: true});
+    case "safety-check": return run(btn, "Safety check", base + "/safety-check", {}).then(() => {});
+    case "fix": {
+      const {key, value} = btn.dataset;
+      if (!confirm(`Set ${key} = ${value} on the charger?`)) return;
+      return run(btn, `${key} = ${value}`, base + "/config", {key, value})
+        .then(() => api(base + "/safety-check", {})).then(poll).catch(() => {});
+    }
     case "config": return openConfig(cid);
     case "log": logFor = cid; document.getElementById("log-dlg").showModal(); return loadLog();
   }
