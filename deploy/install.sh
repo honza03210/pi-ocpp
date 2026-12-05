@@ -21,7 +21,7 @@ id ocpp >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/n
 
 echo "==> Copying code to $DEST"
 install -d "$DEST" "$DEST/static"
-install -m 644 "$SRC"/app.py "$SRC"/chargepoint.py "$SRC"/store.py "$SRC"/sim_charger.py "$SRC"/requirements.txt "$DEST"/
+install -m 644 "$SRC"/app.py "$SRC"/chargepoint.py "$SRC"/store.py "$SRC"/tariff.py "$SRC"/sim_charger.py "$SRC"/requirements.txt "$DEST"/
 install -m 644 "$SRC"/static/index.html "$DEST"/static/
 
 echo "==> Creating Python environment"

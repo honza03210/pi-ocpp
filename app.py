@@ -23,6 +23,7 @@ import sqlite3
 import sys
 import time
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from http import HTTPStatus
 from pathlib import Path
 from urllib.parse import unquote, urlsplit, urlunsplit
@@ -34,6 +35,8 @@ from websockets.exceptions import ConnectionClosed
 
 from chargepoint import Charger, CommandError, clock_trusted, spawn, utcnow
 from store import AsyncStore, Store
+import tariff as tariff_mod
+from tariff import Tariff
 
 log = logging.getLogger("ocpp-server")
 STATIC = Path(__file__).parent / "static"
@@ -253,6 +256,30 @@ class CentralSystem:
         # simultaneous connections can both register, and the one registered first
         # is overwritten without being closed (an orphan with its own lease loop).
         self._setup_locks: dict[str, asyncio.Lock] = {}
+        self.tariff = Tariff()          # cheap hours and prices, from the database (get_tariff)
+        self._tariff_loaded = False
+
+    async def get_tariff(self) -> Tariff:
+        """The saved tariff, read once. An unreadable database means no tariff."""
+        if not self._tariff_loaded:
+            try:
+                self.tariff = Tariff.load(await self.store.get_setting(tariff_mod.KEY))
+                self._tariff_loaded = True
+            except sqlite3.Error as e:
+                log.error("could not read the tariff: %s", e)
+        return self.tariff
+
+    async def set_tariff(self, t: Tariff) -> None:
+        """Save a new tariff and follow it at once on every connected charger."""
+        await self.store.set_setting(tariff_mod.KEY, t.dumps())
+        self.tariff, self._tariff_loaded = t, True
+        for cp in self.chargers.values():
+            cp.tariff = t
+            if cp.online:
+                try:
+                    await cp.apply_tariff()
+                except Exception as e:   # the lease loop tries again
+                    log.warning("%s: could not follow the new tariff yet: %s", cp.id, e)
 
     async def health_loop(self) -> None:
         """Ping an uptime monitor (e.g. healthchecks.io) so your phone gets an alert
@@ -351,6 +378,7 @@ class CentralSystem:
                         cid, addr, old._connection.remote_address)
 
         cp = Charger(cid, connection, self.cfg, self.store)
+        cp.tariff = await self.get_tariff()
         await cp.load()
         if old is not None:
             # Charger reconnected: carry over what we knew, drop the stale socket.
@@ -475,8 +503,28 @@ def build_web_app(cs: CentralSystem) -> web.Application:
                          "charger_auth": bool(cfg.charger_password),
                          "dismissed": await dismissed(),
                          "clock_synced": clock_trusted() if cfg.require_clock_sync else None},
+            "tariff": tariff_state(await cs.get_tariff()),
             "server_time": utcnow(),
         })
+
+    def tariff_state(t: Tariff) -> dict:
+        iso = lambda d: d.isoformat(timespec="seconds")
+        now = t.now()
+        return {**t.to_dict(),
+                "now": {"cheap": now["cheap"], "until": iso(now["until"])} if now else None,
+                # the cheap hours ahead, for the night estimate
+                "cheap": [[iso(a), iso(b)] for a, b in t.cheap_spans(datetime.now(timezone.utc), 36)]}
+
+    async def save_tariff(request):
+        try:
+            t = Tariff.from_dict(await request.json())
+        except ValueError as e:
+            return web.json_response({"ok": False, "error": f"bad request: {e}"}, status=400)
+        try:
+            await cs.set_tariff(t)
+        except sqlite3.Error as e:
+            return web.json_response({"ok": False, "error": f"could not save: {e}"}, status=500)
+        return web.json_response({"ok": True, "result": tariff_state(t)})
 
     async def dismiss(request):
         try:
@@ -558,6 +606,7 @@ def build_web_app(cs: CentralSystem) -> web.Application:
         r.add_get(path, public_file)
     r.add_get("/api/state", state)
     r.add_post("/api/safety/dismiss", dismiss)
+    r.add_post("/api/tariff", save_tariff)
     r.add_get("/api/chargers/{cid}/log", charger_log)
     r.add_post("/api/chargers/{cid}/start", command(lambda cp, b: cp.remote_start(connector(b))))
     r.add_post("/api/chargers/{cid}/stop", command(lambda cp, b: cp.remote_stop(connector(b))))
@@ -565,7 +614,7 @@ def build_web_app(cs: CentralSystem) -> web.Application:
         return None if body.get(name) is None else text(body, name)
 
     r.add_post("/api/chargers/{cid}/limit",
-               command(lambda cp, b: cp.set_limit(number(b, "amps"), optional_text(b, "until"))))
+               command(lambda cp, b: cp.set_limit(number(b, "amps"), optional_text(b, "until"))))   # by hand: no reason
     r.add_post("/api/chargers/{cid}/clear-limit", command(lambda cp, b: cp.clear_limit()))
     r.add_post("/api/chargers/{cid}/availability",
                command(lambda cp, b: cp.set_availability(flag(b, "operative"))))

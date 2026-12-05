@@ -226,6 +226,23 @@ limit is saved and re-sent when the charger reboots. "Remove limit" clears that 
 and the charger goes back to its own maximum. The charger never goes above its hardware
 setting, and the car never draws more than its onboard charger can handle.
 
+## Low and high rate (two-rate tariff)
+
+Under **More → Tariff…** you enter the low-rate hours (the same every day, in the Pi's
+time; up to 6 windows, and one like 22:00–06:00 runs past midnight), the price per kWh
+at each rate and the currency. It's saved on the Pi, so every phone sees the same.
+
+- **Costs.** As meter readings arrive, each session's energy is split into low-rate and
+  high-rate kWh. The running session shows its cost so far, and the history gets a cost
+  column. A session keeps the prices it ended with.
+- **Charge only at the low rate** (optional). When a high-rate period starts, the Pi
+  pauses charging until the next low-rate window. This is an ordinary timed pause, so if
+  the Pi dies the lease ends it and the charger goes back to full power, also at the high
+  rate. The status reads "Waiting for the low rate". **Charge now (high rate)** charges
+  anyway until the session ends or the next high-rate period starts. A pause you set
+  yourself is left alone, and a timed pause that ends at the high rate waits for the low
+  rate. In the evening, the night estimate counts only the hours it will charge.
+
 ## JSON API
 
 All endpoints use the same Basic auth as the UI. POST bodies must be `application/json`.
@@ -244,6 +261,7 @@ All endpoints use the same Basic auth as the UI. POST bodies must be `applicatio
 | `POST /api/chargers/{id}/config` | `{"key": "...", "value": "..."}` |
 | `POST /api/chargers/{id}/safety-check` | `{}` (re-runs the overnight safety check) |
 | `GET /api/chargers/{id}/log` | |
+| `POST /api/tariff` | `{"windows": [{"start": "22:00", "end": "06:00"}], "price_low": 2.4, "price_high": 5.9, "currency": "Kč", "auto": true}`: the tariff for every charger (`auto`: charge only at the low rate). `GET /api/state` has it under `tariff`, with the current rate in `now` and the coming low-rate hours in `cheap` |
 | `POST /api/safety/dismiss` | `{"id": "health", "dismissed": true}`: set an overnight-safety suggestion aside on every device (`auth`, `health` or `rfid`) |
 
 Example: `curl -u admin:PASSWORD -H 'Content-Type: application/json' -d '{"amps":10}' http://pi:8080/api/chargers/garage/limit`

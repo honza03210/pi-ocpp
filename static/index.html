@@ -218,6 +218,16 @@
   .switch { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
   #cfg-filter { margin-bottom: 10px; }
   .cfg td:first-child { word-break: break-word; }
+  dialog.tariff { width: min(540px, 94vw); }
+  fieldset.tar { border: 0; margin: 0 0 18px; padding: 0; min-width: 0; }
+  fieldset.tar legend { font-weight: 600; padding: 0; margin-bottom: 8px; }
+  .tar-windows { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 8px; }
+  .tar-windows li { display: flex; align-items: center; gap: 8px; }
+  .tar-windows input[type=time] { flex: 1 1 0; min-width: 0; padding-inline: 8px; }
+  .tar-windows button { flex: none; width: 44px; padding: 0; display: inline-grid; place-items: center; }
+  .tar-prices { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+  .tar-prices label { display: grid; gap: 4px; font-size: 14px; font-weight: 550; }
+  .form-error { color: var(--bad); font-weight: 550; margin: 12px 0 0; }
   .cfg .key { font-weight: 550; }
   .cfg .desc { font-weight: 550; }
   .cfg code.key { display: block; font: 12px/1.5 ui-monospace, "SF Mono", Consolas, monospace; color: var(--muted); font-weight: 400; margin-top: 2px; }
@@ -309,6 +319,11 @@
   </form>
 </dialog>
 
+<dialog id="tar-dlg" class="tariff" aria-labelledby="tar-h">
+  <div class="dlg-head"><h2 id="tar-h" data-i18n>Tariff</h2><button data-close data-i18n>Close</button></div>
+  <form class="dlg-body" id="tar-form" novalidate></form>
+</dialog>
+
 <div id="toasts" aria-live="polite"></div>
 
 <script>
@@ -364,10 +379,15 @@ const SERVER_CS = [
   [/^unknown charger$/, "neznámá nabíječka"],
   [/^could not save: (.*)$/s, "nepodařilo se uložit: $1"],
   [/^Start charging on plug-in$/, "Nabíjet po připojení auta"],
+  [/^charging only in cheap hours needs at least one cheap window$/, "nabíjení jen v nízkém tarifu potřebuje aspoň jedno okno nízkého tarifu"],
+  [/^the cheap windows cover the whole day$/, "okna nízkého tarifu pokrývají celý den"],
+  [/^the window (\S+) has no length$/, "okno $1 nemá žádnou délku"],
+  [/^(.*) is not a time like 22:00$/, "$1 není čas ve tvaru 22:00"],
   [/^Accept any RFID card while offline$/, "Přijmout bez Pi jakoukoli RFID kartu"],
 ];
 function serverText(text) {
   if (lang !== "cs" || !text) return text;
+  if (text.startsWith("bad request: ")) return serverText(text.slice(13));
   for (const [re, cs] of SERVER_CS) if (re.test(text)) return text.replace(re, cs);
   return text;
 }
@@ -613,6 +633,39 @@ const CS = {
   "Couldn't save that": "Nepodařilo se uložit", "Change a charger setting?": "Změnit nastavení nabíječky?", "Change it": "Změnit",
   "{key} will be set to {value}.": "{key} se nastaví na {value}.", "Changed {key} to {value}": "{key} změněno na {value}",
   "Couldn't change {key}": "{key} se nepodařilo změnit",
+  // tariff
+  "Tariff": "Tarif", "Tariff…": "Tarif…", "Low-rate hours": "Hodiny nízkého tarifu", "From": "Od", "To|time": "Do",
+  "Remove {from}–{to}": "Odebrat {from}–{to}", "Add hours": "Přidat hodiny",
+  "Prices per kWh": "Ceny za kWh", "Low rate": "Nízký tarif", "High rate": "Vysoký tarif", "Currency": "Měna",
+  "Used to show what each session cost. Leave them empty if you don't want costs.":
+    "Slouží k výpočtu ceny každého nabíjení. Pokud ceny nechcete, nechte pole prázdná.",
+  "The same hours every day, in the Pi's time. A window that ends before it starts runs past midnight, like 22:00–06:00.":
+    "Stejné hodiny každý den, podle času Pi. Okno, které končí dřív, než začne, přechází přes půlnoc, například 22:00–06:00.",
+  "Charge only at the low rate": "Nabíjet jen v nízkém tarifu",
+  "At the high rate the Pi pauses charging until the low rate starts. Charge now overrides it until the next high-rate period.":
+    "Ve vysokém tarifu Pi nabíjení pozastaví, dokud nezačne nízký tarif. Tlačítko Nabíjet hned to zruší až do dalšího vysokého tarifu.",
+  " If the Pi stops, the charger goes back to full power within {m} min, also at the high rate.":
+    " Když se Pi zastaví, nabíječka se do {m} min vrátí na plný výkon, i ve vysokém tarifu.",
+  " If the Pi stops while it waits, it stays paused.": " Když se Pi zastaví během čekání, nabíjení zůstane pozastavené.",
+  "Add at least one low-rate window, or turn off Charge only at the low rate.":
+    "Přidejte aspoň jedno okno nízkého tarifu, nebo vypněte Nabíjet jen v nízkém tarifu.",
+  "Fill in both times of every window.": "U každého okna vyplňte oba časy.",
+  "Couldn't save the tariff: {err}": "Tarif se nepodařilo uložit: {err}", "Tariff saved": "Tarif uložen",
+  "Not set. Enter your low-rate hours and prices to charge only at the low rate and see what each session cost.":
+    "Nenastaveno. Zadejte hodiny a ceny nízkého tarifu: nabíječka pak může nabíjet jen v nízkém tarifu a uvidíte cenu každého nabíjení.",
+  "Low rate {hours}.": "Nízký tarif {hours}.", " Low {low}, high {high} per kWh.": " Nízký {low}, vysoký {high} za kWh.",
+  " Charges only at the low rate.": " Nabíjí jen v nízkém tarifu.", " Charges at any time.": " Nabíjí kdykoli.",
+  "Waiting for the low rate": "Čeká na nízký tarif", "It starts charging at {time}.": "Nabíjet začne v {time}.",
+  "No car plugged in. When you plug in, it charges from {time}, at the low rate.":
+    "Auto není připojené. Po připojení bude nabíjet od {time}, v nízkém tarifu.",
+  "At the low rate, ": "V nízkém tarifu ", "(no low-rate hours before then)": "(do té doby není nízký tarif)",
+  "Waiting for the low rate, then {a} A": "Čeká na nízký tarif, pak {a} A",
+  "Waiting for the low rate, then no limit": "Čeká na nízký tarif, pak bez limitu",
+  "Charge now (high rate)": "Nabíjet hned (vysoký tarif)",
+  "Charging now, at the high rate. It waits for the low rate again from the next high-rate period.":
+    "Nabíjí hned, ve vysokém tarifu. Na nízký tarif zase počká od příštího vysokého tarifu.",
+  "Rate": "Tarif", "low until {time}": "nízký do {time}", "high until {time}": "vysoký do {time}",
+  "Cost so far": "Cena zatím", "Cost": "Cena",
   // configuration
   "Couldn't load the configuration: {err}": "Nastavení se nepodařilo načíst: {err}", "No setting matches.": "Žádné nastavení neodpovídá.",
   "Setting": "Nastavení", "Value": "Hodnota", "On": "Zapnuto", "Off": "Vypnuto", "(read-only)": "(jen ke čtení)",
@@ -719,6 +772,7 @@ const ICONS = {
   pending: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 2"/>',
   dismissed: '<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>',
   down: '<path d="M6 9l6 6 6-6"/>',
+  x: '<path d="M6 6l12 12M18 6L6 18"/>',
 };
 const icon = (name, label = "") =>
   `<svg class="ic" viewBox="0 0 24 24" ${label ? `role="img" aria-label="${label}"` : 'aria-hidden="true"'}>${ICONS[name]}</svg>`;
@@ -831,6 +885,8 @@ function connectorStatus(c, k) {
     // brief: the same without the power, so screen readers hear a change of state, not of kW
     case "Charging": return {tone: "run", head: m.power_w > 0 ? t("Charging at {kw}", {kw: fmtKW(m.power_w)}) : t("Charging"), brief: t("Charging")};
     case "SuspendedEVSE":
+      if (c.limit_a === 0 && c.pause_reason === "tariff" && c.pause_until)
+        return {tone: "", head: t("Waiting for the low rate"), sub: t("It starts charging at {time}.", {time: fmtClock(c.pause_until)})};
       if (c.limit_a === 0) return c.pause_until
         ? {tone: "warn", head: t("Paused until {time}", {time: fmtClock(c.pause_until)})}
         // In the evening the night line below says what this means for the morning.
@@ -839,7 +895,9 @@ function connectorStatus(c, k) {
     case "SuspendedEV": return {tone: "ok", head: t("Car isn't taking power"), sub: t("It's full, or waiting for its own charging schedule.")};
     case "Preparing": return {tone: "ok", head: t("Plugged in, about to start"), sub: s ? "" : t("Waiting for a start: a card, the app, or Start charging below.")};
     case "Finishing": return {tone: "ok", head: t("Done, you can unplug")};
-    case "Available": return {tone: "", head: t("Ready"), sub: c.safety?.autostart === "yes"
+    case "Available": return {tone: "", head: t("Ready"), sub: c.limit_a === 0 && c.pause_reason === "tariff" && c.pause_until
+      ? t("No car plugged in. When you plug in, it charges from {time}, at the low rate.", {time: fmtClock(c.pause_until)})
+      : c.safety?.autostart === "yes"
       ? t("No car plugged in. It starts charging when you plug in.") : t("No car plugged in.")};
     case "Reserved": return {tone: "", head: t("Reserved")};
     case "Unavailable": return {tone: "bad", head: t("Unavailable"), sub: t("The charger won't charge on this connector.")};
@@ -861,6 +919,32 @@ function wattsPerAmp(c, k) {
 const sessionConn = c => c.connectors.find(x => x.session) || c.connectors[0];
 const kwAt = (c, amps) => { const w = wattsPerAmp(c, sessionConn(c)); return w && amps ? w * amps / 1000 : null; };
 
+// ---- the tariff -------------------------------------------------------------------------
+const tariff = () => state.tariff?.windows?.length ? state.tariff : null;
+const fmtMoney = (x, cur) => new Intl.NumberFormat(locale(), {minimumFractionDigits: x < 100 ? 2 : 0,
+  maximumFractionDigits: x < 100 ? 2 : 0}).format(x) + "\u00a0" + esc(cur);
+// The same rule as the server: a price is needed only for energy that was used at it.
+function sessionCost(s) {
+  const T = state.tariff;
+  if (!T || (T.price_low == null && T.price_high == null)) return null;
+  let total = 0;
+  for (const [wh, price] of [[s.wh_low, T.price_low], [s.wh_high, T.price_high]]) {
+    if (!wh) continue;
+    if (price == null) return null;
+    total += wh / 1000 * price;
+  }
+  return total;
+}
+// When it may charge between two times: all of it, or with "only at the low rate" the
+// low-rate hours, plus the rest of a high-rate period you chose to charge in anyway.
+function chargeSpans(c, from, to) {
+  const T = tariff();
+  if (!T?.auto) return [[+from, +to]];
+  const list = (T.cheap || []).map(([a, b]) => [Date.parse(a), Date.parse(b)]);
+  if (T.now && !T.now.cheap && c.limit_a !== 0) list.push([Date.now(), Date.parse(T.now.until)]);
+  return list.map(([a, b]) => [Math.max(a, +from), Math.min(b, +to)]).filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0]);
+}
+
 // ---- the night answer ----------------------------------------------------------------
 // What the car will have by morning: in the evening and at night only, never more than
 // the battery holds. It also answers when the answer is "nothing" (paused into the
@@ -875,7 +959,13 @@ const plain = html => html.replace(/<[^>]+>/g, "");
 // Charging at kw from start: the morning outcome, as "<b>answer</b> <muted>detail</muted>".
 function estimate(c, k, kw, start) {
   const m = k.meter || {}, cap = state.display.battery_kwh, by = morningTime(), morning = fmtClock(by);
-  const hours = Math.max(0, (by - start) / 36e5), at = h => fmtClock(start.getTime() + h * 36e5);
+  const spans = chargeSpans(c, start, by), hours = spans.reduce((sum, [a, b]) => sum + b - a, 0) / 36e5;
+  const at = h => {           // the time when h hours of charging are done
+    let left = h * 36e5;
+    for (const [a, b] of spans) { if (left <= b - a) return fmtClock(a + left); left -= b - a; }
+    return morning;
+  };
+  if (!hours) return `<b>${t("Nothing more by {time}", {time: morning})}</b> <span class="muted">${t("(no low-rate hours before then)")}</span>`;
   if (cap && m.soc != null) {
     const toFull = cap * (100 - m.soc) / 100 / kw;
     const rate = `<span class="muted">${t("at {kw}", {kw: fmtKw(kw)})}</span>`;
@@ -899,7 +989,7 @@ function pauseOutcome(c, k, end) {
   const amps = c.limit_a > 0 ? c.limit_a : c.resume_a || state.limits.max_amps, kw = kwAt(c, amps);
   if (!kw) return {tone: "", html: `${t("After the pause, ")}<b>${t("it charges again from {time}", {time: fmtClock(end)})}</b> <span class="muted">${
     t("(how much isn't known yet: it hasn't been seen charging)")}</span>`};
-  return {tone: "", html: t("After the pause, ") + unbold(estimate(c, k, kw, end))};
+  return {tone: "", html: (c.pause_reason === "tariff" ? t("At the low rate, ") : t("After the pause, ")) + unbold(estimate(c, k, kw, end))};
 }
 function nightAnswer(c, k) {
   const m = k.meter || {};
@@ -932,6 +1022,9 @@ function renderConnector(c, k, many) {
       : [amps.length > 1 ? t("Current per phase") : t("Current"), amps.map(num).join(" · ") + " A"]);
   }
   if (m.soc != null) facts.push([t("Battery"), Math.round(m.soc) + " %"]);
+  const T = tariff();
+  if (s && T) { const cost = sessionCost(s); if (cost != null) facts.push([t("Cost so far"), fmtMoney(cost, T.currency)]); }
+  if (T?.now && !stale) facts.push([t("Rate"), t(T.now.cheap ? "low until {time}" : "high until {time}", {time: fmtClock(T.now.until)})]);
   const err = k.error_code && k.error_code !== "NoError" && k.status !== "Faulted"
     ? `<p class="note bad"><span>${fault(k.error_code, k.info)}</span></p>` : "";
   const id = esc(c.id);
@@ -1023,7 +1116,8 @@ function renderLimit(c) {
   const after = afterPause(c), leaseErr = esc(serverText(c.lease_error || ""));
   if (c.limit_a == null) { now = t("No limit"); detail = t("The charger can use its own maximum."); }
   else if (paused) {
-    now = !c.pause_until ? t("Paused (was {a} A)", {a: resumeAmps(c)})
+    now = c.pause_reason === "tariff" ? (after ? t("Waiting for the low rate, then {a} A", {a: after}) : t("Waiting for the low rate, then no limit"))
+      : !c.pause_until ? t("Paused (was {a} A)", {a: resumeAmps(c)})
       : after ? t("Paused, then back to {a} A", {a: after}) : t("Paused, then no limit");
     detail = mins ? t("If the Pi stops, charging resumes within {m} min.", {m: mins}) : t("This pause doesn't end on its own, even if the Pi stops.");
   } else {
@@ -1047,7 +1141,7 @@ function renderLimit(c) {
   const toggle = (act, label, open) =>
     `<button data-act="${act}" data-cid="${id}" aria-expanded="${open}" aria-controls="editor-${id}" ${dis}>${label}</button>`;
   const buttons = `<div class="row-actions main">${paused
-    ? `<button class="primary" data-act="resume" data-cid="${id}" ${dis}>${t("Resume at {a} A", {a: resumeAmps(c)})}</button>
+    ? `<button class="primary" data-act="resume" data-cid="${id}" ${dis}>${c.pause_reason === "tariff" ? t("Charge now (high rate)") : t("Resume at {a} A", {a: resumeAmps(c)})}</button>
        ${toggle("pause-menu", t("Change pause…"), mode === "pause")}${toggle("edit", t("Change limit"), mode === "limit")}`
     : `${toggle("edit", t("Change limit"), mode === "limit")}${toggle("pause-menu", t("Pause…"), mode === "pause")}`}</div>`;
 
@@ -1218,6 +1312,10 @@ function renderMore(c) {
         : t("Stops all charging until you enable it again, even if the Pi dies. To hold charging off for a while, use Pause.")}</p>
       <div class="row">${availability}</div>
     </div>
+    <div class="group"><h4>${t("Tariff")}</h4>
+      <p class="hint" style="margin:0 0 8px">${tariffSummary()}</p>
+      <div class="row"><button data-act="tariff">${t("Tariff…")}</button></div>
+    </div>
     <div class="group"><h4>${t("Night estimate")}</h4>
       <p class="hint" style="margin:0">${t("In the evening the status says what the car gets by {time}{battery}. Change the morning hour and the battery size with {a} and {b} in {file}.", {
         time: fmtClock(morningTime()), file: `<code>${ENV_FILE}</code>`, a: "<code>MORNING_HOUR</code>", b: "<code>BATTERY_KWH</code>",
@@ -1225,6 +1323,15 @@ function renderMore(c) {
     </div>
     ${c.info.firmware ? `<p class="fw">${t("Firmware {fw}", {fw: esc(c.info.firmware)})}${c.info.serial ? t(" · Serial {s}", {s: esc(c.info.serial)}) : ""}</p>` : ""}
   </details>`;
+}
+
+function tariffSummary() {
+  const T = tariff();
+  if (!T) return t("Not set. Enter your low-rate hours and prices to charge only at the low rate and see what each session cost.");
+  const money = p => fmtMoney(p, T.currency);
+  return t("Low rate {hours}.", {hours: T.windows.map(w => `${w.start}–${w.end}`).join(", ")}) +
+    (T.price_low != null && T.price_high != null ? t(" Low {low}, high {high} per kWh.", {low: money(T.price_low), high: money(T.price_high)}) : "") +
+    (T.auto ? t(" Charges only at the low rate.") : t(" Charges at any time."));
 }
 
 function renderCharger(c) {
@@ -1246,17 +1353,22 @@ function renderCharger(c) {
 function renderSessions(sessions) {
   if (!sessions.length) return `<p class="muted" style="margin:0">${t("No sessions yet.")}</p>`;
   const many = new Set(sessions.map(s => s.charger_id)).size > 1;
-  const live = {};
+  const live = {}, liveCost = {};
   for (const c of state.chargers) for (const k of c.connectors)
-    if (k.session) live[k.session.transaction_id] = k.session.energy_wh;
-  return `<table><thead><tr><th>${t("Started")}</th>${many ? `<th>${t("Charger|column")}</th>` : ""}<th class="num">${t("Duration")}</th><th class="num">${t("Energy")}</th><th>${t("Result")}</th></tr></thead><tbody>
+    if (k.session) { live[k.session.transaction_id] = k.session.energy_wh; liveCost[k.session.transaction_id] = sessionCost(k.session); }
+  const T = state.tariff, priced = sessions.some(s => s.cost != null) || (T && (T.price_low != null || T.price_high != null));
+  const costOf = s => !s.stop_ts ? (liveCost[s.id] != null ? fmtMoney(liveCost[s.id], T.currency) : "–")
+    : s.cost != null ? fmtMoney(s.cost, s.currency || "") : "–";
+  return `<table><thead><tr><th>${t("Started")}</th>${many ? `<th>${t("Charger|column")}</th>` : ""}<th class="num">${t("Duration")}</th><th class="num">${t("Energy")}</th>${
+    priced ? `<th class="num">${t("Cost")}</th>` : ""}<th>${t("Result")}</th></tr></thead><tbody>
     ${sessions.map(s => {
       const running = !s.stop_ts;
       const energy = running ? (s.id in live ? fmtKWh(live[s.id]) : "–") : fmtKWh(s.energy_wh);
       const result = running ? `<span class="live">${t("In progress")}</span>`
         : STOP_REASONS[s.stop_reason] ? t(STOP_REASONS[s.stop_reason]) : esc(s.stop_reason) || t("Ended");
       return `<tr><td class="nowrap">${fmtWhen(s.start_ts)}</td>${many ? `<td>${esc(s.charger_id)}</td>` : ""}
-        <td class="num nowrap">${fmtDur(s.start_ts, s.stop_ts)}</td><td class="num nowrap">${energy}</td><td class="muted">${result}</td></tr>`;
+        <td class="num nowrap">${fmtDur(s.start_ts, s.stop_ts)}</td><td class="num nowrap">${energy}</td>${
+        priced ? `<td class="num nowrap">${costOf(s)}</td>` : ""}<td class="muted">${result}</td></tr>`;
     }).join("")}
   </tbody></table>`;
 }
@@ -1491,7 +1603,9 @@ box.addEventListener("click", async e => {
     }
     case "resume": {
       const amps = resumeAmps(c);
-      return done(await run(btn, {ok: t("Resumed at {a} A", {a: amps}), fail: t("Couldn't resume")}, base + "/limit", {amps}));
+      const ok = c?.pause_reason === "tariff" ? t("Charging now, at the high rate. It waits for the low rate again from the next high-rate period.")
+                                              : t("Resumed at {a} A", {a: amps});
+      return done(await run(btn, {ok, fail: t("Couldn't resume")}, base + "/limit", {amps}));
     }
     case "pause-until": {
       const value = pauseDraft[cid] ?? btn.closest(".editor").querySelector("input[type=time]").value;
@@ -1545,6 +1659,7 @@ box.addEventListener("click", async e => {
         .then(ok => ok && api(base + "/safety-check", {}).then(poll)).catch(() => {});
     }
     case "config": return openConfig(cid);
+    case "tariff": return openTariff();
     case "log": logFor = cid; logEvents = []; $("#log-body").innerHTML = ""; $("#log-dlg").showModal(); return loadLog();
   }
 });
@@ -1641,6 +1756,71 @@ $("#cfg-body").addEventListener("click", async e => {
   }
 });
 
+// ---- tariff dialog ----------------------------------------------------------------
+let tarDraft = null;
+function openTariff() {
+  const T = state.tariff || {};
+  tarDraft = {windows: T.windows?.length ? T.windows.map(w => ({...w})) : [{start: "22:00", end: "06:00"}],
+              price_low: T.price_low ?? null, price_high: T.price_high ?? null, currency: T.currency || "Kč", auto: !!T.auto};
+  renderTariff();
+  $("#tar-dlg").showModal();
+}
+function renderTariff(error = "") {
+  const d = tarDraft, mins = state.failsafe.lease_minutes;
+  const price = (key, label) => `<label>${label}<input type="number" min="0" step="0.01" inputmode="decimal" data-p="${key}" value="${d[key] ?? ""}"></label>`;
+  $("#tar-form").innerHTML = `
+    <p class="hint" style="margin:0 0 14px">${t("The same hours every day, in the Pi's time. A window that ends before it starts runs past midnight, like 22:00–06:00.")}</p>
+    <fieldset class="tar"><legend>${t("Low-rate hours")}</legend>
+      <ul class="tar-windows">${d.windows.map((w, i) => `<li>
+        <input type="time" data-w="${i}" data-f="start" value="${esc(w.start)}" aria-label="${t("From")}">
+        <span aria-hidden="true">–</span>
+        <input type="time" data-w="${i}" data-f="end" value="${esc(w.end)}" aria-label="${t("To|time")}">
+        <button type="button" class="quiet" data-rm="${i}" aria-label="${t("Remove {from}–{to}", {from: esc(w.start), to: esc(w.end)})}">${icon("x")}</button></li>`).join("")}</ul>
+      ${d.windows.length < 6 ? `<button type="button" data-add>${t("Add hours")}</button>` : ""}
+    </fieldset>
+    <fieldset class="tar"><legend>${t("Prices per kWh")}</legend>
+      <div class="tar-prices">${price("price_low", t("Low rate"))}${price("price_high", t("High rate"))}
+        <label>${t("Currency")}<input type="text" maxlength="8" data-p="currency" value="${esc(d.currency)}"></label></div>
+      <p class="hint">${t("Used to show what each session cost. Leave them empty if you don't want costs.")}</p>
+    </fieldset>
+    <label class="switch"><input type="checkbox" role="switch" data-p="auto" ${d.auto ? "checked" : ""}> <span>${t("Charge only at the low rate")}</span></label>
+    <p class="hint">${t("At the high rate the Pi pauses charging until the low rate starts. Charge now overrides it until the next high-rate period.")}${
+      mins > 0 ? t(" If the Pi stops, the charger goes back to full power within {m} min, also at the high rate.", {m: mins}) : t(" If the Pi stops while it waits, it stays paused.")}</p>
+    <p class="form-error" role="alert" ${error ? "" : "hidden"}>${esc(error)}</p>
+    <div class="row-actions" style="margin-top:16px"><button class="primary" type="submit">${t("Save")}</button><button type="button" data-cancel>${t("Cancel")}</button></div>`;
+}
+$("#tar-form").addEventListener("input", e => {
+  const el = e.target, d = tarDraft;
+  if (el.dataset.w != null) d.windows[+el.dataset.w][el.dataset.f] = el.value;
+  else if (el.dataset.p === "auto") d.auto = el.checked;
+  else if (el.dataset.p === "currency") d.currency = el.value;
+  else if (el.dataset.p) d[el.dataset.p] = el.value === "" ? null : Number(el.value);
+});
+$("#tar-form").addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.cancel != null) return $("#tar-dlg").close();
+  if (b.dataset.add != null) { tarDraft.windows.push({start: "", end: ""}); renderTariff();
+    return $("#tar-form").querySelector(`[data-w="${tarDraft.windows.length - 1}"]`).focus(); }
+  if (b.dataset.rm != null) { tarDraft.windows.splice(+b.dataset.rm, 1); renderTariff(); $("#tar-form [data-add]")?.focus(); }
+});
+$("#tar-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const d = tarDraft;
+  if (d.windows.some(w => !w.start || !w.end)) return renderTariff(t("Fill in both times of every window."));
+  if (d.auto && !d.windows.length) return renderTariff(t("Add at least one low-rate window, or turn off Charge only at the low rate."));
+  const btn = $("#tar-form [type=submit]");
+  btn.disabled = true;
+  try {
+    await api("/api/tariff", d);
+    $("#tar-dlg").close();
+    toast(t("Tariff saved"));
+    poll();
+  } catch (err) {
+    renderTariff(t("Couldn't save the tariff: {err}", {err: err.message}));
+  }
+});
+
 // ---- messages dialog ------------------------------------------------------------
 // One row per message: the time, who spoke, and what it was; the payload folds open.
 // It doesn't refresh while you're reading further up.
@@ -1721,6 +1901,7 @@ $("#lang").addEventListener("click", () => {
   else if (stale) showStale(lastErr);
   if ($("#cfg-dlg").open && cfgKeys.length) renderConfig();
   if ($("#log-dlg").open) { logEvents = []; loadLog(); }
+  if ($("#tar-dlg").open) renderTariff();
 });
 applyLang();
 $("#conn").textContent = t("Connecting…");

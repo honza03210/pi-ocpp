@@ -26,6 +26,13 @@ MIGRATIONS = [
         value TEXT NOT NULL
     );
     """,
+    # The energy of a session in the cheap and the expensive hours, and what it cost.
+    """
+    ALTER TABLE sessions ADD COLUMN energy_low_wh  REAL;
+    ALTER TABLE sessions ADD COLUMN energy_high_wh REAL;
+    ALTER TABLE sessions ADD COLUMN cost           REAL;
+    ALTER TABLE sessions ADD COLUMN currency       TEXT;
+    """,
 ]
 
 
@@ -104,6 +111,14 @@ class Store:
             (stop_ts, reason, tx_id, charger_id))
         self._db.commit()
 
+    def save_split(self, tx_id: int, wh_low: float, wh_high: float,
+                   cost: float | None = None, currency: str | None = None) -> None:
+        """A session's energy in the cheap and the expensive hours (and, at its end, its cost)."""
+        self._db.execute(
+            "UPDATE sessions SET energy_low_wh = ?, energy_high_wh = ?, cost = ?, currency = ? WHERE id = ?",
+            (wh_low, wh_high, cost, currency, tx_id))
+        self._db.commit()
+
     def open_sessions(self, charger_id: str) -> list[dict]:
         rows = self._db.execute(
             "SELECT * FROM sessions WHERE charger_id = ? AND stop_ts IS NULL", (charger_id,))
@@ -160,6 +175,9 @@ class AsyncStore:
 
     async def close_session(self, *args) -> None:
         await self._run(self.sync.close_session, *args)
+
+    async def save_split(self, *args) -> None:
+        await self._run(self.sync.save_split, *args)
 
     async def open_sessions(self, charger_id: str) -> list[dict]:
         return await self._run(self.sync.open_sessions, charger_id)

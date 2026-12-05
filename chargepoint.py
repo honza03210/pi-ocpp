@@ -19,6 +19,8 @@ from ocpp.routing import on
 from ocpp.v16 import ChargePoint as _ChargePoint
 from ocpp.v16 import call, call_result
 
+from tariff import Tariff
+
 log = logging.getLogger("ocpp-server")
 
 PROFILE_ID = 1  # id of the one charging profile this server manages
@@ -30,6 +32,7 @@ NO_POWER = {"Available", "Preparing", "SuspendedEV", "SuspendedEVSE", "Finishing
             "Unavailable", "Faulted"}
 # Meter samples older than this are history (e.g. replayed after an outage), not live values.
 LIVE_MAX_AGE = timedelta(minutes=10)
+SPLIT_SAVE_S = 300.0     # how often a running session's cheap/expensive energy is saved
 # A sample dated further ahead than this can't be right: its timestamp is ignored.
 FUTURE_TOLERANCE = timedelta(minutes=5)
 
@@ -238,6 +241,9 @@ class Charger(_ChargePoint):
         self.resume_a: float | int | None = None  # the last limit above 0: what Resume goes back to
         self.watts_per_amp: int | None = None     # learned from the meter: turns a limit into kW
         self.pause_until: str | None = None       # a pause ends by itself at this time (ISO, UTC)
+        self.pause_reason: str | None = None      # "tariff": the server paused for the expensive hours
+        self.tariff = Tariff()                    # set by the CentralSystem: the same for every charger
+        self._tariff_handled: str | None = None   # start of the expensive period already acted on
         self.pending_availability: str | None = None  # "Inoperative"/"Operative" the charger scheduled
         self._limit_lock = asyncio.Lock()         # one limit change at a time (see renew_limit)
         self._limit_sent: float | None = None     # monotonic time of the last accepted profile
@@ -263,6 +269,8 @@ class Charger(_ChargePoint):
             resume = await self.store.get_setting(self._resume_key)
             until = await self.store.get_setting(self._pause_until_key)
             wpa = await self.store.get_setting(self._wpa_key)
+            reason = await self.store.get_setting(self._pause_reason_key)
+            self._tariff_handled = await self.store.get_setting(self._tariff_handled_key)
             rows = await self.store.open_sessions(self.id)
         except sqlite3.Error as e:
             log.error("%s: could not read the database, starting without a saved limit: %s", self.id, e)
@@ -270,11 +278,14 @@ class Charger(_ChargePoint):
         self.limit_a = _clean_amps(saved) if saved is not None else None
         self.resume_a = _clean_amps(resume) if resume is not None else None
         self.pause_until = until if self.limit_a == 0 else None
+        self.pause_reason = reason if self.limit_a == 0 else None
         self.watts_per_amp = _clean_wpa(wpa)
         for row in rows:
+            low, high = row.get("energy_low_wh") or 0, row.get("energy_high_wh") or 0
             self.transactions[row["connector_id"]] = {
                 "transaction_id": row["id"], "id_tag": row["id_tag"],
-                "start": row["start_ts"], "meter_start": row["meter_start"]}
+                "start": row["start_ts"], "meter_start": row["meter_start"],
+                "wh_low": low, "wh_high": high, "last_wh": row["meter_start"] + low + high}
 
     @property
     def _limit_key(self) -> str:
@@ -291,6 +302,14 @@ class Charger(_ChargePoint):
     @property
     def _pause_until_key(self) -> str:
         return f"pause_until:{self.id}"
+
+    @property
+    def _pause_reason_key(self) -> str:
+        return f"pause_reason:{self.id}"
+
+    @property
+    def _tariff_handled_key(self) -> str:
+        return f"tariff_handled:{self.id}"
 
     # -- traffic log --------------------------------------------------------
     def _log(self, direction: str, text) -> None:
@@ -397,6 +416,12 @@ class Charger(_ChargePoint):
                 await self.end_pause_if_due()
             except Exception:
                 log.exception("%s: ending a timed pause failed; retrying", self.id)
+            try:
+                await self.apply_tariff()
+            except CommandError as e:
+                log.warning("%s: could not follow the tariff (retrying): %s", self.id, e)
+            except Exception:
+                log.exception("%s: following the tariff failed; retrying", self.id)
             if self.cfg.limit_lease_minutes <= 0:
                 await asyncio.sleep(self.LEASE_TICK_S)   # only timed pauses to look after
                 continue
@@ -420,6 +445,14 @@ class Charger(_ChargePoint):
         until = parse_ts(self.pause_until)
         if self.limit_a != 0 or until is None or datetime.now(timezone.utc) < until:
             return False
+        period = self.tariff.now() if self.tariff.auto else None
+        if period and not period["cheap"]:
+            # Charging only in the cheap hours: a pause that ends in the expensive
+            # ones waits for the next cheap window instead.
+            log.info("%s: the pause until %s is over, but it's the expensive rate; waiting until %s",
+                     self.id, self.pause_until, period["until"].isoformat(timespec="seconds"))
+            await self._tariff_pause(period)
+            return True
         log.info("%s: the pause until %s is over; resuming", self.id, self.pause_until)
         self._log("--", f"pause until {self.pause_until} is over")
         if self.resume_a:
@@ -427,6 +460,44 @@ class Charger(_ChargePoint):
         else:
             await self.clear_limit()
         return True
+
+    async def apply_tariff(self) -> str | None:
+        """Charging only in the cheap hours: when an expensive period begins, pause
+        until the next cheap one. Acts once per expensive period, so a "charge now"
+        (any limit set by hand) lasts until the next one. With the setting off, a
+        pause the tariff made ends. The pause is an ordinary timed pause: if the Pi
+        dies, the lease ends it and the charger goes back to full power."""
+        if not self.tariff.auto:
+            if self.limit_a == 0 and self.pause_reason == "tariff":
+                log.info("%s: charging only in cheap hours is off; ending the tariff pause", self.id)
+                return await self._end_tariff_pause()
+            return None
+        period = self.tariff.now()
+        if period is None:
+            return None
+        if period["cheap"]:
+            if self.limit_a == 0 and self.pause_reason == "tariff":
+                return await self._end_tariff_pause()      # the windows changed under the pause
+            return None
+        since = period["since"].isoformat(timespec="seconds")
+        if self._tariff_handled == since:
+            return None
+        result = None
+        if self.limit_a != 0:              # a pause of your own is left alone
+            log.info("%s: expensive rate until %s; pausing", self.id, period["until"].isoformat(timespec="seconds"))
+            self._log("--", "expensive rate: pausing until the cheap rate")
+            result = await self._tariff_pause(period)
+        self._tariff_handled = since
+        await self._persist(self.store.set_setting(self._tariff_handled_key, since))
+        return result
+
+    async def _tariff_pause(self, period: dict) -> str:
+        return await self.set_limit(0, until=period["until"].isoformat(timespec="seconds"), reason="tariff")
+
+    async def _end_tariff_pause(self) -> str:
+        if self.resume_a:
+            return await self.set_limit(self.resume_a)
+        return await self.clear_limit()
 
     async def renew_limit(self) -> bool:
         """Send the current limit again (lease renewal, re-apply after boot).
@@ -635,7 +706,8 @@ class Charger(_ChargePoint):
             tx_id, repeat = random.randint(1_000_000_000, 2_000_000_000), False
             log.error("%s: could not record a new session (%s); using id %s, not saved", self.id, e, tx_id)
         self.transactions[connector_id] = {
-            "transaction_id": tx_id, "id_tag": id_tag, "start": timestamp, "meter_start": meter_start}
+            "transaction_id": tx_id, "id_tag": id_tag, "start": timestamp, "meter_start": meter_start,
+            "wh_low": 0, "wh_high": 0, "last_wh": meter_start}
         if repeat:
             log.info("%s: repeated StartTransaction for session %s; same id again", self.id, tx_id)
         else:
@@ -646,6 +718,11 @@ class Charger(_ChargePoint):
     @on("StopTransaction")
     async def on_stop_transaction(self, meter_stop, timestamp, transaction_id, **kw):
         reason = kw.get("reason") or "Local"
+        await self._finish_split(transaction_id, meter_stop, parse_ts(timestamp))
+        if self.tariff.auto and self._tariff_handled is not None:
+            # "Charge now" was for this session: the next car waits for the cheap rate again.
+            self._tariff_handled = None
+            await self._persist(self.store.delete_setting(self._tariff_handled_key))
         try:
             found = await self.store.stop_session(self.id, transaction_id, timestamp, meter_stop, reason)
         except sqlite3.Error as e:
@@ -667,7 +744,54 @@ class Charger(_ChargePoint):
     async def on_meter_values(self, connector_id, meter_value, **kw):
         self._apply_meter_values(connector_id, meter_value)
         await self._learn_watts_per_amp(self.meter.get(connector_id, {}))
+        await self._split_energy(connector_id)
         return call_result.MeterValues()
+
+    # -- what a session cost: its energy in the cheap and the expensive hours -----------
+    def _split_add(self, tx: dict, energy_wh: float, at: datetime | None) -> None:
+        """Count the energy since the last reading at the rate of the time it was read."""
+        delta = energy_wh - tx.get("last_wh", tx["meter_start"])
+        if delta < 0:            # meter reset or replaced: start counting again from here
+            tx["last_wh"] = energy_wh
+            return
+        side = "wh_low" if self.tariff.is_cheap(at) else "wh_high"
+        tx[side] = tx.get(side, 0) + delta
+        tx["last_wh"] = energy_wh
+
+    async def _split_energy(self, connector_id: int) -> None:
+        tx = self.transactions.get(connector_id)
+        if tx is None and connector_id == 0 and len(self.transactions) == 1:
+            tx = next(iter(self.transactions.values()))   # the whole charger's meter, one session
+        m = self.meter.get(connector_id, {})
+        if tx is None or m.get("energy_wh") is None:
+            return
+        taken, start = parse_ts(m.get("energy_ts")), parse_ts(tx["start"])
+        if taken is not None and start is not None and taken < start:
+            return               # a reading from before the session
+        self._split_add(tx, m["energy_wh"], taken)
+        now = time.monotonic()
+        if now - tx.get("split_saved", 0) >= SPLIT_SAVE_S:
+            tx["split_saved"] = now
+            try:
+                await self.store.save_split(tx["transaction_id"], tx["wh_low"], tx["wh_high"], None, None)
+            except sqlite3.Error as e:
+                log.warning("%s: could not save the session's energy split: %s", self.id, e)
+
+    async def _finish_split(self, transaction_id: int, meter_stop, at: datetime | None) -> None:
+        """At the end of a session: count the last energy and save what it cost."""
+        tx = next((t for t in self.transactions.values() if t["transaction_id"] == transaction_id), None)
+        if tx is None:
+            return
+        try:
+            self._split_add(tx, float(meter_stop), at)
+        except (TypeError, ValueError):
+            pass
+        cost = self.tariff.cost(tx.get("wh_low"), tx.get("wh_high"))
+        try:
+            await self.store.save_split(transaction_id, tx.get("wh_low", 0), tx.get("wh_high", 0),
+                                        cost, self.tariff.currency if cost is not None else None)
+        except sqlite3.Error as e:
+            log.warning("%s: could not save what session %s cost: %s", self.id, transaction_id, e)
 
     async def _learn_watts_per_amp(self, m: dict) -> None:
         """Watts per amp of current (about 230 on one phase, 690 on three), so the
@@ -812,9 +936,9 @@ class Charger(_ChargePoint):
             raise ValueError(f"limit must be 0 (pause) or {self.cfg.min_amps:g}-{self.cfg.max_amps:g} A")
         return amps
 
-    async def set_limit(self, amps, until: str | None = None) -> str:
+    async def set_limit(self, amps, until: str | None = None, reason: str | None = None) -> str:
         """Set the limit; 0 pauses. `until` (ISO time, pauses only) ends the pause
-        by itself at that time."""
+        by itself at that time. `reason` "tariff" marks a pause for the expensive hours."""
         amps = self._check_amps(amps)
         end = None
         if until is not None:
@@ -827,8 +951,11 @@ class Charger(_ChargePoint):
         async with self._limit_lock:
             result = await self._apply_limit(amps)
             self.pause_until = end.isoformat(timespec="seconds") if end else None
+            self.pause_reason = reason if amps == 0 else None
             writes = [self.store.set_setting(self._pause_until_key, self.pause_until) if end
-                      else self.store.delete_setting(self._pause_until_key)]
+                      else self.store.delete_setting(self._pause_until_key),
+                      self.store.set_setting(self._pause_reason_key, self.pause_reason) if self.pause_reason
+                      else self.store.delete_setting(self._pause_reason_key)]
             if amps > 0 and amps != self.resume_a:
                 self.resume_a = amps
                 writes.append(self.store.set_setting(self._resume_key, str(amps)))
@@ -901,7 +1028,9 @@ class Charger(_ChargePoint):
 
     async def _forget_limit(self) -> str | None:
         self.pause_until = None
+        self.pause_reason = None
         await self._persist(self.store.delete_setting(self._pause_until_key))
+        await self._persist(self.store.delete_setting(self._pause_reason_key))
         self.limit_a = None
         self.limit_expires = None
         self.lease_error = None
@@ -994,7 +1123,8 @@ class Charger(_ChargePoint):
             # connector's own readings when there is just one connector.
             meter = self.meter.get(cid) or (self.meter.get(0) if len(ids) == 1 else None) or {}
             tx = self.transactions.get(cid)
-            session = {**tx, "energy_wh": self._session_energy(tx, meter)} if tx else None
+            session = ({k: v for k, v in tx.items() if k not in ("last_wh", "split_saved")}
+                       | {"energy_wh": self._session_energy(tx, meter)}) if tx else None
             connectors.append({
                 "id": cid,
                 **self.connectors.get(cid, {"status": "Unknown"}),
@@ -1016,6 +1146,7 @@ class Charger(_ChargePoint):
             "resume_a": self.resume_a,
             "watts_per_amp": self.watts_per_amp,
             "pause_until": self.pause_until if self.limit_a == 0 else None,
+            "pause_reason": self.pause_reason if self.limit_a == 0 else None,
             "pending_disable": self.pending_availability == "Inoperative",
             "lease_error": self.lease_error,
             "safety": self.safety,
