@@ -329,8 +329,10 @@ function t(key, vars = {}) {
     else missing.add(key);
   }
   if (s === key) s = key.split("|")[0];
-  return s.replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? "");
+  return nbsp(s.replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? ""));
 }
+// A number keeps its unit on the same line: "60 min", "16 A", "11 kW", "80 %".
+const nbsp = s => s.replace(/(\d) (?=(?:min|h|s|A|kW|kWh|%)(?![\p{L}\d]))/gu, "$1\u00a0");
 // "3 problems": Czech has three forms (1, 2–4, 5 and more).
 const PLURALS = {
   problem: [["problem", "problems"], ["problém", "problémy", "problémů"]],
@@ -685,9 +687,9 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt
 // A decimal comma in Czech.
 const num = x => lang === "cs" ? String(x).replace(".", ",") : String(x);
 // One kW format everywhere: one decimal under 10 kW ("6,9 kW"), whole above ("11 kW").
-const fmtKw = kw => num(kw >= 9.95 ? kw.toFixed(0) : kw.toFixed(1)) + " kW";
+const fmtKw = kw => num(kw >= 9.95 ? kw.toFixed(0) : kw.toFixed(1)) + "\u00a0kW";
 const fmtKW = w => w == null ? "–" : fmtKw(w / 1000);
-const fmtKWh = wh => wh == null ? "–" : num((wh / 1000).toFixed(2)) + " kWh";
+const fmtKWh = wh => wh == null ? "–" : num((wh / 1000).toFixed(2)) + "\u00a0kWh";
 // One time format everywhere: hours and minutes, no seconds (24-hour in Czech).
 const fmtClock = x => x ? new Date(x).toLocaleTimeString(locale(), {hour: "numeric", minute: "2-digit"}) : "–";
 function fmtWhen(iso) {
@@ -703,7 +705,7 @@ function fmtDur(a, b) {
   if (!a) return "–";
   const s = Math.max(0, ((b ? new Date(b) : new Date()) - new Date(a)) / 1000);
   const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
-  return h ? `${h} h ${m} min` : `${m} min`;
+  return nbsp(h ? `${h} h ${m} min` : `${m} min`);
 }
 function phases(c) {
   if (!c) return null;
@@ -950,7 +952,8 @@ function renderConnector(c, k, many) {
   const again = stopped
     ? `<div class="note warn"><span>${t("You stopped the session at {time}. It won't charge again until it's started.", {time: fmtClock(stopped.stop_ts)})}</span>
          <button class="primary" data-act="start" data-cid="${id}" data-conn="${k.id}">${t("Start again")}</button></div>` : "";
-  const head = (stale ? t("Last known: ") : "") + st.head;
+  // "Naposledy: nabíjí 11 kW": the status continues the sentence, so it starts in lower case.
+  const head = stale ? t("Last known: ") + st.head.replace(/^\p{Lu}(?!\p{Lu})/u, ch => ch.toLowerCase()) : st.head;
   return `<div class="status" data-key="conn-${k.id}">
     ${many ? `<div class="conn-label">${t("Connector {id}", {id: k.id})}</div>` : ""}
     <div class="headline"><span class="dot ${st.tone}" aria-hidden="true"></span><h3>${head}</h3></div>
