@@ -290,6 +290,60 @@ def _host(address) -> str | None:
 
 # POSTs not written to the activity log: tests that change nothing.
 UNLOGGED = {"/api/notify/test"}
+
+
+class LoginGuard:
+    """Locks out an address after too many wrong passwords, so the login can't be guessed
+    by trying passwords forever (e.g. through a Cloudflare tunnel)."""
+    TRIES = 10              # wrong passwords allowed per address...
+    WINDOW_S = 15 * 60      # ...within this time
+    LOCK_S = 15 * 60        # then the address is locked out this long
+    MAX_ADDRESSES = 10_000  # memory bound: oldest forgotten first
+
+    def __init__(self):
+        self.fails: dict[str, list[float]] = {}
+        self.locked: dict[str, float] = {}
+
+    def locked_for(self, ip: str, now: float | None = None) -> float:
+        """Seconds left of a lockout, 0 if none."""
+        now = time.monotonic() if now is None else now
+        until = self.locked.get(ip, 0.0)
+        if until <= now:
+            self.locked.pop(ip, None)
+            return 0.0
+        return until - now
+
+    def failed(self, ip: str, now: float | None = None) -> bool:
+        """Count a wrong password; True if this one locks the address out."""
+        now = time.monotonic() if now is None else now
+        times = [t for t in self.fails.pop(ip, []) if now - t < self.WINDOW_S] + [now]
+        if len(times) >= self.TRIES:
+            self.locked[ip] = now + self.LOCK_S
+            return True
+        self.fails[ip] = times                        # re-inserted: most recent last
+        while len(self.fails) > self.MAX_ADDRESSES:
+            self.fails.pop(next(iter(self.fails)))
+        while len(self.locked) > self.MAX_ADDRESSES:
+            self.locked.pop(next(iter(self.locked)))
+        return False
+
+    def succeeded(self, ip: str) -> None:
+        self.fails.pop(ip, None)
+
+
+LOOPBACK = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
+
+
+def client_ip(request) -> str:
+    """The visitor's address. Behind a Cloudflare tunnel every request comes from
+    cloudflared on this machine; then the visitor's address is in CF-Connecting-IP.
+    That header is believed only from this machine: anyone else could make it up."""
+    peer = request.remote or ""
+    if peer in LOOPBACK:
+        forwarded = request.headers.get("CF-Connecting-IP", "").strip()
+        if forwarded and len(forwarded) <= 45:
+            return forwarded
+    return peer
 HOST_NAME = re.compile(r"^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]{1,253})$")   # a Host header's name, for a redirect
 
 
@@ -775,17 +829,33 @@ def build_web_app(cs: CentralSystem) -> web.Application:
         response.headers.update(SECURITY_HEADERS)
         return response
 
+    guard = LoginGuard()
+
     @web.middleware
     async def auth(request, handler):
         # The icons and the app manifest carry nothing private, and a phone fetches
         # them without the login when the page is added to the home screen.
         if request.method == "GET" and request.path in PUBLIC_FILES:
             return await handler(request)
+        ip = client_ip(request)
+        wait = guard.locked_for(ip)
+        if wait:
+            minutes = max(1, round(wait / 60))
+            return web.Response(status=429, headers={"Retry-After": str(int(wait) + 1)},
+                                text=f"Too many wrong passwords. Try again in {minutes} min.\n"
+                                     f"Příliš mnoho špatných hesel. Zkuste to znovu za {minutes} min.\n")
         creds = parse_basic(request.headers.get("Authorization"))
         user = await login(creds)
         if user is None:
+            if creds is not None:                       # no login at all is the browser asking first
+                if guard.failed(ip):
+                    log.warning("locked out %s for %d min after %d wrong passwords (last as %r)",
+                                ip, LoginGuard.LOCK_S // 60, LoginGuard.TRIES, creds[0][:40])
+                    await cs.record(None, None, "login-locked", json.dumps({"ip": ip, "user": creds[0][:40]}))
+                await asyncio.sleep(0.5)                # slows guessing; an honest typo doesn't notice
             return web.Response(status=401, text="Login required\n",
                                 headers={"WWW-Authenticate": 'Basic realm="Charger control"'})
+        guard.succeeded(ip)
         # Cross-site forms can't send JSON without a CORS preflight, which we never allow.
         if request.method == "POST" and request.content_type != "application/json":
             return web.json_response({"ok": False, "error": "POST must be application/json"}, status=415)

@@ -955,6 +955,7 @@ const CS = {
   "Save account": "Uložit účet", "Account {name} saved": "Účet {name} uložen", "Remove the account {name}?": "Odebrat účet {name}?",
   "Remove": "Odebrat", "Phones signed in with it lose access at once.": "Telefony přihlášené tímto účtem okamžitě ztratí přístup.",
   "Account {name} removed": "Účet {name} odebrán",
+  "Locked out {ip} for 15 min after 10 wrong passwords (as “{user}”)": "Adresa {ip} zablokována na 15 min po 10 špatných heslech (jako „{user}“)",
   // live data, stopped sessions
   "Stopped before the goal": "Zastaveno před cílem",
   "The car is still plugged in, but the session has ended. Start charging to go on.": "Auto je pořád zapojené, ale nabíjení skončilo. Pokračujte tlačítkem Spustit nabíjení.",
@@ -2518,6 +2519,7 @@ function activityText(a) {
   try { d = a.detail ? JSON.parse(a.detail) : {}; } catch {}
   switch (a.action) {
     case "start": return t("Started charging");
+    case "login-locked": return t("Locked out {ip} for 15 min after 10 wrong passwords (as “{user}”)", {ip: esc(d.ip || "?"), user: esc(d.user || "")});
     case "stop": return t("Stopped charging");
     case "limit": return d.amps === 0 ? (d.until ? t("Paused until {time}", {time: fmtClock(d.until)}) : t("Paused until resumed")) : t("Set the limit to {a} A", {a: d.amps});
     case "clear-limit": return t("Removed the limit");

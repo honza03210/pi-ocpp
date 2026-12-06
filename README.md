@@ -250,6 +250,13 @@ sudo tailscale up
 Then open `http://<pi-tailscale-name>:8080/` from anywhere. Keep the charger on your LAN
 pointing at the Pi's local IP.
 
+A [Cloudflare tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/)
+works too: point its public hostname at `http://localhost:8080` only (never the OCPP
+ports), and put a Cloudflare Access policy in front of it with your family's email
+addresses. The login also locks an address out for 15 minutes after 10 wrong passwords
+within 15 minutes; behind the tunnel that's the visitor's address (`CF-Connecting-IP`,
+believed only from cloudflared on the Pi itself). A lockout shows in "Who changed what".
+
 ## Settings (`/etc/ocpp-server.env`)
 
 | Variable | Default | Meaning |

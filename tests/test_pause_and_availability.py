@@ -163,6 +163,37 @@ class ApiTests(SimTestCase):
         await self.client.get("/api/state?watch=1", headers=self.auth)
         self.assertGreater(charger.watched_until, time.monotonic())
 
+    async def test_wrong_passwords_lock_out_that_address(self):
+        from unittest import mock
+        from app import LoginGuard
+        wrong = {"Authorization": "Basic " + base64.b64encode(b"admin:nope").decode()}
+        # behind the tunnel: the requests come from cloudflared on this machine
+        visitor = lambda ip, h: {**h, "CF-Connecting-IP": ip}
+        with mock.patch.object(LoginGuard, "TRIES", 3):
+            self.assertEqual((await self.client.get("/api/state")).status, 401)       # no login: not counted
+            for _ in range(3):
+                self.assertEqual((await self.client.get("/api/state", headers=visitor("203.0.113.7", wrong))).status, 401)
+            r = await self.client.get("/api/state", headers=visitor("203.0.113.7", self.auth))
+            self.assertEqual(r.status, 429)                                      # even with the right password
+            self.assertIn("Retry-After", r.headers)
+            # someone else is not affected
+            self.assertEqual((await self.client.get("/api/state", headers=visitor("198.51.100.1", self.auth))).status, 200)
+        rows = await self.cs.store.activity()
+        self.assertEqual(rows[0]["action"], "login-locked")
+        self.assertIn("203.0.113.7", rows[0]["detail"])
+
+    async def test_a_right_password_clears_the_count(self):
+        from unittest import mock
+        from app import LoginGuard
+        wrong = {"Authorization": "Basic " + base64.b64encode(b"admin:nope").decode()}
+        with mock.patch.object(LoginGuard, "TRIES", 3):
+            for _ in range(2):
+                await self.client.get("/api/state", headers=wrong)
+            self.assertEqual((await self.client.get("/api/state", headers=self.auth)).status, 200)
+            for _ in range(2):
+                await self.client.get("/api/state", headers=wrong)
+            self.assertEqual((await self.client.get("/api/state", headers=self.auth)).status, 200)
+
     async def test_safety_suggestions_can_be_dismissed_for_every_device(self):
         post = lambda body: self.client.post("/api/safety/dismiss", json=body, headers=self.auth)
         self.assertEqual((await post({"id": "health", "dismissed": True})).status, 200)

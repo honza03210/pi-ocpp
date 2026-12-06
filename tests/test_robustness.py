@@ -398,6 +398,32 @@ class LiveReadingTests(SimTestCase):
         self.assertEqual(self.triggers, n)
 
 
+class LoginGuardTests(unittest.TestCase):
+    def test_locks_after_the_tries_and_opens_again(self):
+        from app import LoginGuard
+        g = LoginGuard()
+        for i in range(LoginGuard.TRIES - 1):
+            self.assertFalse(g.failed("a", now=i))
+        self.assertTrue(g.failed("a", now=20))
+        self.assertGreater(g.locked_for("a", now=21), 0)
+        self.assertEqual(g.locked_for("b", now=21), 0)
+        self.assertEqual(g.locked_for("a", now=20 + LoginGuard.LOCK_S + 1), 0)
+
+    def test_old_failures_are_forgotten(self):
+        from app import LoginGuard
+        g = LoginGuard()
+        for i in range(LoginGuard.TRIES - 1):
+            g.failed("a", now=i)
+        self.assertFalse(g.failed("a", now=LoginGuard.WINDOW_S + 100))
+
+    def test_the_tunnel_header_is_believed_only_from_this_machine(self):
+        from app import client_ip
+        req = lambda remote, ip: mock.Mock(remote=remote, headers={"CF-Connecting-IP": ip})
+        self.assertEqual(client_ip(req("127.0.0.1", "203.0.113.7")), "203.0.113.7")
+        self.assertEqual(client_ip(req("192.168.0.50", "203.0.113.7")), "192.168.0.50")
+        self.assertEqual(client_ip(mock.Mock(remote="::1", headers={})), "::1")
+
+
 class BrowserOnOcppPortTests(SimTestCase):
     """http://charge.local/ hits an OCPP port (80): a browser is sent to the web page."""
 
