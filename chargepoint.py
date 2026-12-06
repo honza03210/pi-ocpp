@@ -26,6 +26,9 @@ from tariff import Tariff
 log = logging.getLogger("ocpp-server")
 
 PROFILE_ID = 1  # id of the one charging profile this server manages
+# Names a charger might take for a command (see probe_configuration).
+PROBE_UNSAFE = ("reset", "reboot", "restart", "unlock", "clear", "update", "remote", "change", "stop", "start",
+                "trigger", "factory", "delete", "format", "upgrade")
 TRIGGERABLE = {"BootNotification", "Heartbeat", "MeterValues", "StatusNotification",
                "DiagnosticsStatusNotification", "FirmwareStatusNotification"}
 
@@ -1474,6 +1477,11 @@ class Charger(_ChargePoint):
         if not isinstance(keys, list) or not 1 <= len(keys) <= 20 \
                 or not all(isinstance(k, str) and 0 < len(k) <= 50 for k in keys):
             raise ValueError("keys must be a list of 1-20 key names (up to 50 characters)")
+        # The e-Vision (fw SW:A1B_2.9) rebooted when asked for "ResetRetries": it seems to act
+        # on names that start like a command, so those are never asked for.
+        risky = [k for k in keys if k.lower().startswith(PROBE_UNSAFE)]
+        if risky:
+            raise ValueError(f"not asking for {', '.join(risky)}: some chargers act on such a name as a command")
         res = await self._request(call.GetConfiguration(key=keys))
         known = [{"key": pick(k, "key"), "readonly": bool(pick(k, "readonly")), "value": pick(k, "value")}
                  for k in (res.configuration_key or [])]

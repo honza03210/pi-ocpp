@@ -234,6 +234,8 @@ class GoalTests(WebTestCase):
         self.assertEqual([k["key"] for k in res["result"]["known"]], ["HeartbeatInterval"])
         self.assertEqual(res["result"]["unknown"], ["NoSuchKey"])
         self.assertEqual((await self.post(f"/api/chargers/{CID}/config/probe", {"keys": ["x"] * 21})).status, 400)
+        # the e-Vision rebooted on "ResetRetries": command-like names are refused before they're sent
+        self.assertEqual((await self.post(f"/api/chargers/{CID}/config/probe", {"keys": ["ResetRetries"]})).status, 400)
 
     async def test_the_last_goal_is_remembered_for_every_phone(self):
         self.assertIsNone((await self.state())["chargers"][0]["last_goal"])

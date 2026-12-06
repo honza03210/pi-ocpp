@@ -293,6 +293,9 @@ through it:
   on the charger, and a paused car only charges again once you unplug it and plug it in
   (with Plug & Charge on). The web page says so for such a charger.
 
+Every configuration key it has, and the ones it doesn't (no schedule, timer or lifetime
+energy key), is listed in [docs/e-vision-configuration.md](docs/e-vision-configuration.md).
+
 If your charger does act on profiles after all, set `LIMIT_METHOD=profile` to get the
 expiring limits back. `LIMIT_METHOD=rate` forces the key even if the charger doesn't
 list it.
