@@ -232,13 +232,11 @@
   .dlg-head h2 { font-size: 16px; margin: 0; }
   .dlg-body { padding: 12px 16px 16px; }
   .dlg-body > p { margin-top: 0; color: var(--muted); font-size: 14px; }
-  input[type=text], input[type=search], input[type=number], input[type=time] {
+  input[type=text], input[type=search], input[type=number] {
     font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
     background: var(--bg); color: var(--text); min-height: 44px; }
   input[type=text], input[type=search], input[type=number] { width: 100%; }
   ::placeholder { color: var(--muted); opacity: 1; }
-  input[type=time]:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
-  input[type=time]::-webkit-calendar-picker-indicator:focus { outline: none; }
   input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--accent); margin: 0; }
   .rem-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; margin-top: 6px; }
   .rem-grid label.f { display: grid; gap: 4px; font-weight: 550; font-size: 14px; }
@@ -253,7 +251,11 @@
   .tar-windows { gap: 14px; }
   .tar-windows li { display: grid; gap: 6px; }
   .tar-times { display: flex; align-items: center; gap: 8px; }
-  .tar-times input[type=time] { flex: 1 1 0; min-width: 0; padding-inline: 8px; }
+  .tar-times .hm { flex: 1 1 0; min-width: 0; }
+  /* 24-hour time: hour and minute pickers, whatever the phone's language (a time input can show "10:00 PM"). */
+  .hm { display: inline-flex; align-items: center; gap: 4px; }
+  .hm select { min-width: 4.4em; font-variant-numeric: tabular-nums; }
+  .hm > span { font-weight: 600; }
   .tar-times button { flex: none; width: 44px; padding: 0; display: inline-grid; place-items: center; }
   .tar-days { display: flex; gap: 2px; }
   .tar-days button.chip { flex: 1 1 0; min-width: 0; min-height: 44px; padding: 0 2px; font-size: 14px; }
@@ -958,7 +960,7 @@ const CS = {
   "Locked out {ip} for 15 min after 10 different wrong passwords (as “{user}”)": "Adresa {ip} zablokována na 15 min po 10 různých špatných heslech (jako „{user}“)",
   "Most likely the battery is full, or the car waits for its own charging schedule. Since {time}.": "Nejspíš je baterie plná, nebo auto čeká na svůj vlastní plán nabíjení. Od {time}.",
   // critique round 4
-  "Most likely charged": "Nejspíš nabito",
+  "Most likely charged": "Nejspíš nabito", "Hour": "Hodina", "Minute": "Minuta",
   "The car hasn't taken power since {time}: it's full, or it waits for its own charging schedule.": "Auto si od {time} nebere proud: je plné, nebo čeká na svůj vlastní plán nabíjení.",
   "Not known if it'll be charged by {time}": "Nevíme, jestli bude do {time} nabito",
   "the charger has been silent since {time}": "nabíječka se od {time} neozývá",
@@ -1205,6 +1207,27 @@ function ask({title, text, action, danger = false}) {
 
 // Updates the page in place: unchanged nodes stay, so focus, text selection and a
 // screen reader's reading position survive the refresh every 3 seconds.
+// A 24-hour time picker: hour and minute selects that write "HH:MM" into a hidden input
+// carrying `attrs`; the hidden input fires the "input" event the forms already handle.
+function timeField(value, attrs, {id = "", label = ""} = {}) {
+  const [h, m] = value ? value.split(":").map(Number) : [null, null];
+  const mins = [...new Set([...Array(12).keys()].map(i => i * 5).concat(m != null ? [m] : []))].sort((a, b) => a - b);
+  const opt = (v, cur) => `<option value="${v}" ${v === cur ? "selected" : ""}>${String(v).padStart(2, "0")}</option>`;
+  const blank = value ? "" : `<option value="" selected>––</option>`;
+  return `<span class="hm" role="group" ${label ? `aria-label="${label}"` : ""}><select ${id ? `id="${id}"` : ""} data-hm="h" aria-label="${t("Hour")}">${
+    blank}${[...Array(24).keys()].map(v => opt(v, h)).join("")}</select><span aria-hidden="true">:</span><select data-hm="m" aria-label="${t("Minute")}">${
+    blank}${mins.map(v => opt(v, m)).join("")}</select><input type="hidden" ${attrs} value="${esc(value || "")}"></span>`;
+}
+document.addEventListener("input", e => {
+  const sel = e.target.closest?.(".hm select");
+  if (!sel) return;
+  e.stopPropagation();
+  const [hs, ms] = sel.parentElement.querySelectorAll("select"), hid = sel.parentElement.querySelector("input[type=hidden]");
+  if (hs.value === "") hs.value = "0";
+  if (ms.value === "") ms.value = "0";
+  hid.value = `${hs.value.padStart(2, "0")}:${ms.value.padStart(2, "0")}`;
+  hid.dispatchEvent(new Event("input", {bubbles: true}));
+}, true);
 function morph(el, html) {
   const tpl = document.createElement("template");
   tpl.innerHTML = html;
@@ -1226,6 +1249,7 @@ function patchChildren(a, b) {
       else if (x.value !== (y.getAttribute("value") ?? "")) x.value = y.getAttribute("value") ?? "";
     }
     patchChildren(x, y);
+    if (x.matches("select") && document.activeElement !== x) { const o = y.querySelector("option[selected]"); if (o && x.value !== o.value) x.value = o.value; }
   });
   for (let i = an.length - 1; i >= bn.length; i--) an[i].remove();
 }
@@ -1564,7 +1588,7 @@ function pauseEditor(c) {
   return `<div class="editor" id="editor-${id}">
       <div class="until" ${custom ? "" : "hidden"}>
         <label for="until-${id}">${t("Pause until")}</label>
-        <input type="time" id="until-${id}" value="${value === OPEN ? "" : value}" data-until="${id}" aria-describedby="until-echo-${id}">
+        ${timeField(value === OPEN ? "" : value, `data-until="${id}"`, {id: `until-${id}`, label: t("Pause until")})}
       </div>
       <div class="presets" role="group" aria-label="${t("Quick choices")}">
         ${choices.map(([label, t]) => `<button class="chip" data-act="until-preset" data-cid="${id}" data-time="${t}" aria-pressed="${!custom && t === value}">${label}</button>`).join("")}
@@ -2118,7 +2142,7 @@ box.addEventListener("click", async e => {
       editing[cid] = "pause"; render();
       return requestAnimationFrame(() => {
         const card = box.querySelector(`[data-key="charger-${CSS.escape(cid)}"]`);
-        const el = card?.querySelector('[data-act="until-preset"][aria-pressed="true"]') || card?.querySelector(".editor input[type=time]");
+        const el = card?.querySelector('[data-act="until-preset"][aria-pressed="true"]') || card?.querySelector(".editor .hm select");
         el?.focus({focusVisible: true}); el?.closest(".editor")?.scrollIntoView({block: "nearest", behavior: "smooth"});
       });
     case "until-preset":
@@ -2145,7 +2169,7 @@ box.addEventListener("click", async e => {
       return done(await run(btn, {ok, fail: t("Couldn't resume")}, base + "/limit", {amps}));
     }
     case "pause-until": {
-      const value = pauseDraft[cid] ?? btn.closest(".editor").querySelector("input[type=time]").value;
+      const value = pauseDraft[cid] ?? btn.closest(".editor").querySelector("input[data-until]").value;
       if (!value) return toast(t("Pick a time to pause until."), {err: true});
       delete pauseDraft[cid]; delete pauseCustom[cid];
       if (value === OPEN) {
@@ -2406,7 +2430,7 @@ function renderGoalForm(error = "") {
       <label class="f">${d.editing ? t("Energy still to add (kWh)") : t("Energy to add (kWh)")}<input type="number" min="0.5" max="300" step="0.5" inputmode="decimal" data-g="kwh" value="${d.kwh}"></label>
       ${chips("kwh", [5, 10, 20, 30], "kWh")}`}
     <label class="switch"><input type="checkbox" role="switch" data-g="deadline" ${d.by ? "checked" : ""}> <span>${t("With a deadline")}</span></label>
-    ${d.by ? `<label class="f">${t("Deadline")}<input type="time" data-g="by" value="${esc(d.by)}"></label>
+    ${d.by ? `<label class="f">${t("Deadline")}${timeField(d.by, `data-g="by"`, {label: t("Deadline")})}</label>
       <p class="hint" style="margin:0">${tariff()?.auto ? t("It charges at the low rate, and at the high rate only if the low-rate hours before then aren't enough.")
         : t("It charges as soon as it can; the page tells you if it won't make it.")}</p>` : ""}
     <p class="draft ${echo.warn ? "warn" : ""}" style="margin:0" id="goal-echo" aria-live="polite">${echo.text}</p>
@@ -2858,9 +2882,9 @@ function renderTariff(error = "") {
       <p class="tar-today" id="tar-today">${tarToday(d)}</p>
       <ul class="tar-windows">${d.windows.map((w, i) => `<li>
         <div class="tar-times">
-          <input type="time" data-w="${i}" data-f="start" value="${esc(w.start)}" aria-label="${t("From")}">
+          ${timeField(w.start, `data-w="${i}" data-f="start"`, {label: t("From")})}
           <span aria-hidden="true">–</span>
-          <input type="time" data-w="${i}" data-f="end" value="${esc(w.end)}" aria-label="${t("To|time")}">
+          ${timeField(w.end, `data-w="${i}" data-f="end"`, {label: t("To|time")})}
           <button type="button" class="quiet" data-rm="${i}" aria-label="${t("Remove {from}–{to}", {from: esc(w.start), to: esc(w.end)})}">${icon("x")}</button>
         </div>
         <div class="tar-days" role="group" aria-label="${t("Days for {from}–{to}", {from: esc(w.start), to: esc(w.end)})}">${EVERY_DAY.map(day =>
@@ -2956,10 +2980,10 @@ function reminderSection(d, n) {
   return `<fieldset class="tar"><legend>${t("Remind me to plug the car in")}</legend>
       <label class="switch"><input type="checkbox" role="switch" data-r="on" ${r.on ? "checked" : ""}> <span>${t("When no car is plugged in in the evening")}</span></label>
       ${r.on ? `<div class="rem-grid">
-        <label class="f">${t("First")}<input type="time" data-r="first" value="${esc(r.first)}"></label>
+        <label class="f">${t("First")}${timeField(r.first, `data-r="first"`, {label: t("First")})}</label>
         <label class="f">${t("Then")}<select data-r="every">${[[0, t("only once")], [15, t("15 min later")], [30, t("30 min later")], [60, t("1 h later")]].map(([v, l]) =>
           `<option value="${v}" ${+r.every === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
-        ${r.every ? `<label class="f">${t("Last")}<input type="time" data-r="last" value="${esc(r.last)}"></label>` : ""}
+        ${r.every ? `<label class="f">${t("Last")}${timeField(r.last, `data-r="last"`, {label: t("Last")})}</label>` : ""}
       </div>
       <p class="hint">${t("At {times}, each time only if no car is plugged in.", {times: times.join(", ")})}${d.url ? "" : " " + t("Needs the ntfy address above.")}</p>` : ""}
       ${n.reminder?.on ? `<div class="rem-snooze">${back
