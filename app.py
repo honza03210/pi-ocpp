@@ -92,6 +92,7 @@ class Config:
     min_amps: float = 6.0
     max_amps: float = 16.0
     heartbeat_interval: int = 60
+    charger_heartbeat: int = 30         # set in the charger's HeartbeatInterval key (0 = leave it)
     response_timeout: int = 30
     profile_kind: str = "Relative"
     limit_method: str = "auto"          # auto | profile | rate (see Charger.limit_method)
@@ -183,6 +184,7 @@ class Config:
             min_amps=number("MIN_AMPS", 6.0, float, low=1, high=80),
             max_amps=number("MAX_AMPS", 16.0, float, low=1, high=80),
             heartbeat_interval=number("HEARTBEAT_INTERVAL", 60, low=10, high=86400),
+            charger_heartbeat=number("CHARGER_HEARTBEAT", 30, low=0, high=3600),
             response_timeout=number("RESPONSE_TIMEOUT", 30, low=1, high=300),
             profile_kind=kind,
             limit_method=method,
@@ -542,7 +544,8 @@ class CentralSystem:
 
     async def _watch_offline(self, cp: Charger) -> None:
         """Report a charger that stays away; when it comes back, handle_charger says so."""
-        await asyncio.sleep(notify_mod.OFFLINE_AFTER_S)
+        left = (cp.offline_at + timedelta(seconds=notify_mod.OFFLINE_AFTER_S) - datetime.now(timezone.utc)).total_seconds()
+        await asyncio.sleep(max(0.0, left))
         if self.chargers.get(cp.id) is cp and not cp.online:
             cp.offline_reported = True
             await self.notifier.event("offline", cid=cp.id, time=notify_mod.clock(cp.offline_at))
@@ -723,7 +726,8 @@ class CentralSystem:
         finally:
             cp.online = False
             cp.offline_since = time.monotonic()
-            cp.offline_at = datetime.now(timezone.utc)
+            # Gone since it was last heard from: a dead link is noticed only after a silence.
+            cp.offline_at = min(parse_iso(cp.last_seen) or datetime.now(timezone.utc), datetime.now(timezone.utc))
             log.info("charger %s disconnected", cid)
             spawn(self.connection_event(cid, "down"))
             if cp.identified:

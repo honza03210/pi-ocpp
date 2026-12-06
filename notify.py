@@ -25,7 +25,7 @@ log = logging.getLogger("ocpp-server")
 KEY = "notify"                 # settings key in the database
 EVENTS = ("finished", "offline", "fault", "no_charge")
 NO_CHARGE_AFTER_S = 600.0      # after a pause ends: how long the car may take to start drawing
-OFFLINE_AFTER_S = 300.0        # how long a charger may be away before "offline"
+OFFLINE_AFTER_S = 100.0        # after the charger was last heard from: "offline" unless it's back
 REMINDER_LATE_S = 300.0        # a reminder missed by more (e.g. the Pi was off) is skipped
 MAX_REMINDERS = 12
 HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
@@ -145,7 +145,7 @@ TEXT = {
     "cs": {
         "finished": ("Nabíjení skončilo", "{cid}: {kwh} kWh za {dur}{cost}."),
         "goal": ("Cíl nabíjení splněn", "{cid}: přidáno {kwh} kWh, nabíjení je pozastavené."),
-        "offline": ("Nabíječka je offline", "{cid} se odpojila v {time} a od té doby se nepřipojila."),
+        "offline": ("Nabíječka je offline", "{cid} se naposledy ozvala v {time} a od té doby se nepřipojila."),
         "online": ("Nabíječka je zpět", "{cid} je znovu připojená (pryč {dur})."),
         "fault": ("Porucha nabíječky", "{cid} hlásí {status}: {error}."),
         "no_charge": ("Auto nenabíjí", "{cid}: {why}, ale auto ani po {mins} minutách nenabíjí (stav {status})."),
@@ -160,7 +160,7 @@ TEXT = {
     "en": {
         "finished": ("Charging finished", "{cid}: {kwh} kWh in {dur}{cost}."),
         "goal": ("Charging goal reached", "{cid}: {kwh} kWh added, charging is paused."),
-        "offline": ("Charger offline", "{cid} went offline at {time} and hasn't come back."),
+        "offline": ("Charger offline", "{cid} was last heard from at {time} and hasn't come back."),
         "online": ("Charger back", "{cid} is connected again (away {dur})."),
         "fault": ("Charger fault", "{cid} reports {status}: {error}."),
         "no_charge": ("Car not charging", "{cid}: {why}, but the car still isn't charging after {mins} minutes (status {status})."),

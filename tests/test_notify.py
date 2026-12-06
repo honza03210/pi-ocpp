@@ -126,6 +126,10 @@ class EventTests(NotifyTestCase):
 
     async def test_a_short_drop_says_nothing(self):
         await self.setup()
+        # the grace counts from when the charger was last heard from, so it must outlast setup
+        p = mock.patch.object(notify_mod, "OFFLINE_AFTER_S", 3.0)
+        p.start()
+        self.addCleanup(p.stop)
         box = self.sim.box
         await self.charger._connection.close()
         await eventually(lambda: not self.charger.online, what="disconnected")

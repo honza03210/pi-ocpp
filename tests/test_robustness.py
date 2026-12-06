@@ -292,6 +292,35 @@ class MultiConnectorTests(SimTestCase):
         self.assertEqual(self.charger.to_dict()["connectors"][0]["meter"]["power_w"], 5000)
 
 
+class LivenessTests(SimTestCase):
+    """A charger that's gone without closing the link is noticed in about a minute."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        for name, value in (("SILENCE_S", 0.4), ("PROBE_WAIT_S", 0.4), ("LIVENESS_TICK_S", 0.05)):
+            p = mock.patch.object(Charger, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        await self.start_server()
+        self.sim = await self.connect_sim()
+
+    async def test_the_heartbeat_is_shortened_on_connect(self):
+        await eventually(lambda: self.sim.box.config["HeartbeatInterval"][0] == "30", what="HeartbeatInterval 30")
+
+    async def test_a_quiet_charger_that_answers_stays_online(self):
+        await asyncio.sleep(1.5)                       # several silences, each answered by a heartbeat
+        self.assertTrue(self.charger.online)
+
+    async def test_a_charger_that_went_silent_is_dropped(self):
+        async def deaf(raw):                           # power or Wi-Fi lost: nothing comes back
+            return None
+        self.sim.route_message = deaf
+        await eventually(lambda: not self.charger.online, what="offline", timeout=5)
+        # offline since it was last heard from, not since the Pi noticed
+        heard = datetime.fromisoformat(self.charger.last_seen)
+        self.assertLess((self.charger.offline_at - heard).total_seconds(), 0.1)
+
+
 class ConfigTests(unittest.TestCase):
     """13. Settings are checked, with every problem reported at once."""
 

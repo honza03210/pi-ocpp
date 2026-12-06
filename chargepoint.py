@@ -237,6 +237,9 @@ class Charger(_ChargePoint):
     BOOT_WAIT_S = 15.0       # after connecting, how long to wait for a BootNotification before asking things
     TRIGGER_SETTLE_S = 2.0   # after asking for a StatusNotification, before the next request
     SAFETY_RETRY_S = 5.0     # a safety check that got no answer is tried once more after this
+    SILENCE_S = 60.0         # nothing heard for this long: ask for a heartbeat
+    PROBE_WAIT_S = 15.0      # no answer to that either: the link is dead, drop it
+    LIVENESS_TICK_S = 5.0
     LEASE_TICK_S = 30.0      # how often the lease loop checks whether a renewal is due
 
     def __init__(self, charger_id: str, connection, cfg, store):
@@ -246,6 +249,7 @@ class Charger(_ChargePoint):
         self.online = True
         self.connected_at = utcnow()
         self.last_seen = self.connected_at
+        self._heard = time.monotonic()            # last message from the charger (any kind)
         self.info: dict = {}
         self.connectors: dict[int, dict] = {}     # connector id -> status (0 = whole charger)
         self.meter: dict[int, dict] = {}          # connector id -> latest readings
@@ -383,6 +387,7 @@ class Charger(_ChargePoint):
 
     async def route_message(self, raw_msg):
         self.last_seen = utcnow()
+        self._heard = time.monotonic()
         self.messages += 1
         self._log("rx", raw_msg)
         await super().route_message(raw_msg)
@@ -449,6 +454,7 @@ class Charger(_ChargePoint):
         """Called right after the WebSocket opens: fresh status, safety check, then
         the lease loop. One request at a time: the evpartner e-Vision drops a request
         that arrives while it waits for the answer to one of its own messages."""
+        spawn(self.liveness_loop())          # from the start: the checks below can hang on a dead link
         try:
             await self._wait_for_boot()
             try:
@@ -468,10 +474,54 @@ class Charger(_ChargePoint):
                     break
                 log.info("%s: safety check got no answer (%s); trying once more", self.id, result["error"])
                 await asyncio.sleep(self.SAFETY_RETRY_S)
+            await self.tune_heartbeat()
         finally:
             # The lease loop must run whatever happened above: if it doesn't, a
             # limit or pause expires on the charger while the Pi is perfectly fine.
             spawn(self.lease_loop())
+
+    async def tune_heartbeat(self) -> None:
+        """A short HeartbeatInterval, so a charger that's gone is noticed in about a
+        minute (the e-Vision ships with 300 s and ignores the BootNotification interval)."""
+        want = self.cfg.charger_heartbeat
+        if not want or not self.online:
+            return
+        try:
+            res = await self._request(call.GetConfiguration(key=["HeartbeatInterval"]))
+            key = next((k for k in res.configuration_key or [] if pick(k, "key") == "HeartbeatInterval"), None)
+            if key is None or pick(key, "readonly"):
+                return
+            if str(pick(key, "value")).strip() != str(want):
+                await self.change_configuration("HeartbeatInterval", str(want))
+                log.info("%s: HeartbeatInterval set to %d s (was %s)", self.id, want, pick(key, "value"))
+        except Exception as e:      # only slower offline detection; the probe still works
+            log.info("%s: could not set HeartbeatInterval: %s", self.id, e)
+
+    async def liveness_loop(self) -> None:
+        """Notice a charger that's gone without closing the connection (power or Wi-Fi
+        lost): the e-Vision doesn't answer WebSocket pings, and Linux would take about
+        15 minutes to give up on the link. After SILENCE_S without a message, ask for a
+        heartbeat; nothing within PROBE_WAIT_S means the link is dead."""
+        while self.online:
+            await asyncio.sleep(self.LIVENESS_TICK_S)
+            quiet = time.monotonic() - self._heard
+            if not self.online or quiet < self.SILENCE_S:
+                continue
+            before = self._heard
+            try:
+                await asyncio.wait_for(self.trigger("Heartbeat"), self.PROBE_WAIT_S)
+            except Exception:
+                pass
+            if self._heard != before or not self.online:
+                continue                        # it answered (or sent something else)
+            log.warning("%s: nothing heard for %.0f s, not even after asking: dropping the connection",
+                        self.id, time.monotonic() - before)
+            transport = getattr(self._connection, "transport", None)
+            if transport is not None:
+                transport.abort()
+            else:
+                await self._connection.close()
+            return
 
     async def _wait_for_boot(self) -> None:
         """Before the first request: some chargers (the evpartner e-Vision) silently

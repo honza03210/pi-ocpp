@@ -217,8 +217,8 @@ the meter data once the Pi is back.
 2. In the ntfy app, tap **+** and subscribe to that topic name.
 3. Press **Send a test**, then **Save**.
 
-What it sends: a session finished (energy, time, cost), the charger offline for 5
-minutes (and when it's back), a fault the charger reports, and a car that still isn't
+What it sends: a session finished (energy, time, cost), the charger offline (within
+2 minutes of it going away, and when it's back), a fault the charger reports, and a car that still isn't
 charging 10 minutes after the low rate starts or a pause ends. An ntfy server of your
 own works too: enter its address and topic instead.
 
@@ -266,6 +266,7 @@ pointing at the Pi's local IP.
 | `REAPPLY_LIMIT` | 1 | After the charger reboots: 1 = put the saved limit back, 0 = remove it |
 | `REQUIRE_CLOCK_SYNC` | 1 | Hold limits back until NTP has set the Pi's clock once since boot (see above) |
 | `HEARTBEAT_INTERVAL` | 60 | Seconds, sent to the charger on boot |
+| `CHARGER_HEARTBEAT` | 30 | Seconds; written to the charger's `HeartbeatInterval` key on connect (chargers like the e-Vision ignore the boot value). 0 leaves the key alone. With no message for 60 s the Pi asks for a heartbeat, and drops a link that doesn't answer within 15 s |
 | `LIMIT_LEASE_MINUTES` | 60 | Limits/pauses expire on the charger this long after the Pi stops renewing them (0 = never, not fail-safe). Renewed every quarter of this |
 | `HEALTHCHECK_URL` | empty | Uptime monitor ping URL (e.g. healthchecks.io) for phone alerts; can also be entered in the web page (Notifications) |
 | `NOTIFY_LANG` | `cs` | Language of the phone notifications: `cs` or `en` |

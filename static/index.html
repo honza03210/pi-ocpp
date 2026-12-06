@@ -814,7 +814,7 @@ const CS = {
   // notifications
   "Notifications": "Upozornění", "Notifications…": "Upozornění…",
   "Charging finished, with the energy and the cost": "Nabíjení skončilo, s energií a cenou",
-  "The charger is offline for 5 minutes, and when it's back": "Nabíječka je 5 minut offline, a když se vrátí",
+  "The charger is offline (noticed within 2 minutes), and when it's back": "Nabíječka je offline (pozná do 2 minut), a když se vrátí",
   "The charger reports a fault": "Nabíječka hlásí poruchu",
   "The car isn't charging 10 minutes after the low rate starts or a pause ends": "Auto nenabíjí ani 10 minut po začátku nízkého tarifu nebo konci pauzy",
   "Sent to ntfy topic {topic}.": "Posílají se do tématu ntfy {topic}.",
@@ -2753,7 +2753,7 @@ $("#tar-form").addEventListener("submit", async e => {
 // ---- notifications dialog -----------------------------------------------------------
 const NTF_EVENTS = [
   ["finished", "Charging finished, with the energy and the cost"],
-  ["offline", "The charger is offline for 5 minutes, and when it's back"],
+  ["offline", "The charger is offline (noticed within 2 minutes), and when it's back"],
   ["fault", "The charger reports a fault"],
   ["no_charge", "The car isn't charging 10 minutes after the low rate starts or a pause ends"],
 ];
