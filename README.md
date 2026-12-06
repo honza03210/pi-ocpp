@@ -114,6 +114,9 @@ listeners use a self-signed certificate that `install.sh` makes in
 `/etc/ocpp-server/tls/`. Most chargers don't check it; one that does won't connect.
 Set `OCPP_EXTRA_PORTS` and `OCPP_TLS_PORTS` empty to turn them off.
 
+A browser that opens one of these ports (for example `http://charge.local/`, port 80)
+isn't a charger: it's sent on to the web page, `http://charge.local:8080/`.
+
 The charger should appear in the UI within a few seconds. If it doesn't, check
 `journalctl -u ocpp-server -f`.
 

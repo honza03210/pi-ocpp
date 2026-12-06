@@ -18,6 +18,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import secrets
 import signal
 import math
@@ -289,6 +290,7 @@ def _host(address) -> str | None:
 
 # POSTs not written to the activity log: tests that change nothing.
 UNLOGGED = {"/api/notify/test"}
+HOST_NAME = re.compile(r"^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]{1,253})$")   # a Host header's name, for a redirect
 
 
 def parse_iso(ts) -> datetime | None:
@@ -623,6 +625,17 @@ class CentralSystem:
 
     # Called by websockets before the handshake completes.
     def process_request(self, connection, request):
+        # A browser at http://charge.local/ (port 80, also an OCPP port) or any other
+        # OCPP port: not a WebSocket, so send it to the web page on the same host name.
+        if "websocket" not in request.headers.get("Upgrade", "").lower():
+            host = request.headers.get("Host", "")
+            name = host.split("]")[0] + "]" if host.startswith("[") else host.rsplit(":", 1)[0]
+            if not HOST_NAME.match(name):
+                return connection.respond(HTTPStatus.BAD_REQUEST, "Bad Request\n")
+            url = f"http://{name}:{self.cfg.web_port}/"
+            response = connection.respond(HTTPStatus.FOUND, f"The web page is at {url}\n")
+            response.headers["Location"] = url
+            return response
         if not self.cfg.charger_password:
             return None
         cid = charger_id_from_path(request.path)

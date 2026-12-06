@@ -292,6 +292,32 @@ class MultiConnectorTests(SimTestCase):
         self.assertEqual(self.charger.to_dict()["connectors"][0]["meter"]["power_w"], 5000)
 
 
+class BrowserOnOcppPortTests(SimTestCase):
+    """http://charge.local/ hits an OCPP port (80): a browser is sent to the web page."""
+
+    async def http(self, host: str) -> tuple[int, str]:
+        reader, writer = await asyncio.open_connection("127.0.0.1", self.port)
+        writer.write(f"GET / HTTP/1.1\r\nHost: {host}\r\n\r\n".encode())
+        await writer.drain()
+        head = (await asyncio.wait_for(reader.read(4096), 5)).decode()
+        writer.close()
+        status = int(head.split()[1])
+        location = next((line.split(": ", 1)[1].strip() for line in head.split("\r\n") if line.lower().startswith("location:")), "")
+        return status, location
+
+    async def test_a_browser_is_sent_to_the_web_page(self):
+        await self.start_server(web_port=8080)
+        self.assertEqual(await self.http("charge.local"), (302, "http://charge.local:8080/"))
+        self.assertEqual(await self.http("192.168.31.148:80"), (302, "http://192.168.31.148:8080/"))
+        self.assertEqual(await self.http("[fd7a::1]:80"), (302, "http://[fd7a::1]:8080/"))
+        self.assertEqual((await self.http("evil.example/x\"><script>"))[0], 400)
+
+    async def test_a_charger_still_connects(self):
+        await self.start_server(web_port=8080)
+        await self.connect_sim()
+        self.assertTrue(self.charger.online)
+
+
 class LivenessTests(SimTestCase):
     """A charger that's gone without closing the link is noticed in about a minute."""
 
