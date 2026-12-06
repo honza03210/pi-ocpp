@@ -229,6 +229,12 @@ class GoalTests(WebTestCase):
         await self.meter(start + 1000)
         self.assertEqual(self.charger.goal_progress(), 3000)
 
+    async def test_configuration_keys_can_be_asked_for_by_name(self):
+        res = await (await self.post(f"/api/chargers/{CID}/config/probe", {"keys": ["HeartbeatInterval", "NoSuchKey"]})).json()
+        self.assertEqual([k["key"] for k in res["result"]["known"]], ["HeartbeatInterval"])
+        self.assertEqual(res["result"]["unknown"], ["NoSuchKey"])
+        self.assertEqual((await self.post(f"/api/chargers/{CID}/config/probe", {"keys": ["x"] * 21})).status, 400)
+
     async def test_the_last_goal_is_remembered_for_every_phone(self):
         self.assertIsNone((await self.state())["chargers"][0]["last_goal"])
         await self.post(f"/api/chargers/{CID}/goal", {"add_wh": 15000, "meta": {"from_pct": 40, "to_pct": 80}})

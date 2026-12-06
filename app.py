@@ -1106,6 +1106,7 @@ def build_web_app(cs: CentralSystem) -> web.Application:
                command(lambda cp, b: cp.trigger(text(b, "message"), connector(b, default=None, lowest=0))))
     r.add_post("/api/chargers/{cid}/safety-check", command(lambda cp, b: cp.check_safety()))
     r.add_get("/api/chargers/{cid}/config", command(lambda cp, b: cp.get_configuration()))
+    r.add_post("/api/chargers/{cid}/config/probe", command(lambda cp, b: cp.probe_configuration(b["keys"])))
     r.add_post("/api/chargers/{cid}/config",
                command(lambda cp, b: cp.change_configuration(text(b, "key"), text(b, "value"))))
     return app

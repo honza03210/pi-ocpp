@@ -1468,6 +1468,17 @@ class Charger(_ChargePoint):
             requested_message=message, connector_id=connector_id))
         return self._expect(res)
 
+    async def probe_configuration(self, keys: list[str]) -> dict:
+        """Asks for configuration keys by name (read-only): some chargers leave keys out of
+        the answer to "all keys" but still answer for them by name."""
+        if not isinstance(keys, list) or not 1 <= len(keys) <= 20 \
+                or not all(isinstance(k, str) and 0 < len(k) <= 50 for k in keys):
+            raise ValueError("keys must be a list of 1-20 key names (up to 50 characters)")
+        res = await self._request(call.GetConfiguration(key=keys))
+        known = [{"key": pick(k, "key"), "readonly": bool(pick(k, "readonly")), "value": pick(k, "value")}
+                 for k in (res.configuration_key or [])]
+        return {"known": known, "unknown": list(res.unknown_key or [])}
+
     async def get_configuration(self) -> dict:
         res = await self._request(call.GetConfiguration())
         keys = [{"key": pick(k, "key"), "readonly": bool(pick(k, "readonly")),
