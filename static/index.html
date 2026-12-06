@@ -124,8 +124,8 @@
            background: var(--surface); color: var(--text); padding: 9px 16px; cursor: pointer; min-height: 44px;
            transition: border-color .15s, background-color .15s; }
   button:hover:not(:disabled) { border-color: var(--muted); }
-  /* Disabled keeps its outline, so it never looks like a quiet (borderless) button. */
-  button:disabled { cursor: default; color: var(--muted); background: transparent; border-color: var(--line); }
+  /* Disabled keeps its outline, dashed, so it looks neither live nor like a quiet (borderless) button. */
+  button:disabled { cursor: default; color: var(--muted); background: transparent; border-color: var(--line); border-style: dashed; }
   button.primary:not(:disabled) { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
   button.primary:hover:not(:disabled) { background: var(--accent-ink); border-color: var(--accent-ink); }
   button.danger:not(:disabled) { color: var(--bad); }
@@ -352,6 +352,7 @@
   .month div { display: grid; }
   .month dt { font-size: 12px; color: var(--muted); order: 2; }
   .month dd { margin: 0; font-size: 19px; font-weight: 650; }
+  .tar-today { margin: 0 0 10px; }
   .bars { display: flex; align-items: flex-end; gap: 2px; height: 56px; padding: 10px 18px 0; }
   .bars i { flex: 1; min-height: 2px; border-radius: 2px 2px 0 0; background: var(--accent); opacity: .85; }
   .bars i.zero { background: var(--line); }
@@ -587,7 +588,7 @@ const CS = {
   "Starts charging when the car is plugged in, without a card or the Pi. This is what keeps the car charging if the Pi dies.":
     "Po připojení auta spustí nabíjení bez karty i bez Pi. Díky tomu auto nabíjí, i když Pi vypadne.",
   // how sessions ended
-  "Stopped at the charger": "Ukončeno na nabíječce", "Stopped from here": "Ukončeno odsud", "Unplugged": "Odpojeno",
+  "Stopped at the charger": "Ukončeno na nabíječce", "Stopped in the app": "Ukončeno v aplikaci", "Unplugged": "Odpojeno",
   "Power cut": "Výpadek proudu", "Charger restarted": "Nabíječka se restartovala", "Charger reset": "Reset nabíječky",
   "Card not accepted": "Karta nepřijata", "Emergency stop": "Nouzové zastavení", "Unlocked": "Odemčeno",
   "Ended (no report from the charger)": "Ukončeno (nabíječka nic nehlásila)", "Ended": "Ukončeno",
@@ -778,8 +779,7 @@ const CS = {
   "{msg}. It may be restarting. If this stays, the server's log on the Pi says why {cmd}.":
     "{msg}. Možná se restartuje. Pokud to přetrvá, důvod najdete v logu serveru na Pi {cmd}.",
   "No answer from the Pi{since}. Retrying…": "Pi neodpovídá{since}. Zkouším znovu…",
-  "If you're away from home, check that your phone is on your home Wi-Fi or Tailscale.":
-    "Pokud nejste doma, zkontrolujte, že je telefon připojený k domácí Wi-Fi nebo Tailscale.",
+  "Check that your phone is online. At home, try {url}.": "Zkontrolujte, že má telefon internet. Doma zkuste {url}.",
   "Session stopped.": "Nabíjení ukončeno.",
   "The charger accepted the stop, but the session is still running. Try again, or stop it at the charger.":
     "Nabíječka ukončení přijala, ale nabíjení stále běží. Zkuste to znovu, nebo ho ukončete na nabíječce.",
@@ -957,6 +957,17 @@ const CS = {
   "Account {name} removed": "Účet {name} odebrán",
   "Locked out {ip} for 15 min after 10 different wrong passwords (as “{user}”)": "Adresa {ip} zablokována na 15 min po 10 různých špatných heslech (jako „{user}“)",
   "Most likely the battery is full, or the car waits for its own charging schedule. Since {time}.": "Nejspíš je baterie plná, nebo auto čeká na svůj vlastní plán nabíjení. Od {time}.",
+  // critique round 4
+  "Most likely charged": "Nejspíš nabito",
+  "The car hasn't taken power since {time}: it's full, or it waits for its own charging schedule.": "Auto si od {time} nebere proud: je plné, nebo čeká na svůj vlastní plán nabíjení.",
+  "Not known if it'll be charged by {time}": "Nevíme, jestli bude do {time} nabito",
+  "the charger has been silent since {time}": "nabíječka se od {time} neozývá",
+  "Whoever set up the Pi can fix this.": "Opravit to může ten, kdo Pi nastavoval.",
+  "e.g. 30": "např. 30", "Enter the battery level now, as the car shows it.": "Zadejte, kolik má baterie teď, jak to ukazuje auto.",
+  "What you changed here isn't saved.": "Co jste tady změnili, není uložené.",
+  "Today ({day}): low rate {hours}": "Dnes ({day}): nízký tarif {hours}", "Today ({day}): no low-rate hours": "Dnes ({day}): bez nízkého tarifu",
+  "Times are the Pi's. Hours that end before they start run past midnight and belong to the day they start on: 22:00–06:00 on Friday ends Saturday morning. 00:00–00:00 is the whole day.":
+    "Časy jsou podle Pi. Hodiny, které končí dřív, než začínají, jdou přes půlnoc a patří ke dni, kdy začínají: 22:00–06:00 v pátek končí v sobotu ráno. 00:00–00:00 je celý den.",
   "The car stopped taking power at {time}, before the goal.": "Auto přestalo brát proud v {time}, ještě před cílem.",
   "Most likely the battery is full: the car decides that, not the charger.": "Nejspíš je baterie plná: o tom rozhoduje auto, ne nabíječka.",
   // live data, stopped sessions
@@ -993,7 +1004,7 @@ const CS = {
   "Reached at {time}.": "Splněno v {time}.", "The charger isn't responding, so there's no estimate. ": "Nabíječka se neozývá, takže odhad nevím. ",
   "It may not be ready by {time}.": "Do {time} to nemusí stihnout.", "Not charging: the charger has a problem.": "Nenabíjí: nabíječka má poruchu.",
   "It won't be ready by {time} like this.": "Takhle to do {time} nestihne.", "Charge to 100 %…": "Dobít na 100 %…",
-  "Today {time}": "Dnes {time}", "tap a day · most {kwh}": "klepněte na den · nejvíc {kwh}",
+  "Today {time}": "Dnes {time}", "pick a day · most {kwh}": "vyberte den · nejvíc {kwh}",
   "by {time}": "do {time}", "Goal: {what}…": "Cíl: {what}…", "Full power ({a} A, about {kw})": "Plný výkon ({a} A, asi {kw})",
   "Full power ({a} A)": "Plný výkon ({a} A)", "Maintenance": "Údržba nabíječky", "{pct} % of {to} %": "{pct} % z {to} %",
   "Battery now (%, estimated)": "Baterie teď (%, odhad)", "Energy still to add (kWh)": "Kolik ještě nabít (kWh)",
@@ -1038,7 +1049,7 @@ const KEY_HELP = {
 };
 const AUTOSTART_HELP = ["Starts charging when the car is plugged in, without a card or the Pi. This is what keeps the car charging if the Pi dies.", "true"];
 const STOP_REASONS = {
-  Local: "Stopped at the charger", Remote: "Stopped from here", EVDisconnected: "Unplugged",
+  Local: "Stopped at the charger", Remote: "Stopped in the app", EVDisconnected: "Unplugged",
   PowerLoss: "Power cut", Reboot: "Charger restarted", HardReset: "Charger reset", SoftReset: "Charger reset",
   DeAuthorized: "Card not accepted", EmergencyStop: "Emergency stop", UnlockCommand: "Unlocked",
   NoStopReceived: "Ended (no report from the charger)", Superseded: "Ended (no report from the charger)",
@@ -1225,13 +1236,13 @@ function connectorStatus(c, k) {
   const m = k.meter || {}, s = k.session;
   if (s && stopping[`${c.id}:${k.id}`])
     return {tone: "", head: t("Stopping…"), sub: t("Waiting for the charger to end the session.")};
-  if (!c.online) return {tone: "", head: t("The charger isn't responding"), brief: t("Offline"), sub: t("Last heard from {when}. Nothing here is live.", {when: fmtWhen(c.last_seen)})};
+  if (!c.online) return {tone: s ? "warn" : "", head: t("The charger isn't responding"), brief: t("Offline"), sub: t("Last heard from {when}. Nothing here is live.", {when: fmtWhen(c.last_seen)})};
   if (c.disabled) return {tone: "bad", head: t("Disabled"), sub: t("It won't charge until you enable it, even if the Pi dies.")};
   switch (k.status) {
     // brief: the same without the power, so screen readers hear a change of state, not of kW
     case "Charging":
-      if (carIdle(k)) return {tone: "ok", head: t("Car isn't taking power"),
-        sub: t("Most likely the battery is full, or the car waits for its own charging schedule. Since {time}.", {time: fmtClock(k.idle_since)})};
+      if (carIdle(k)) return {tone: "ok", head: t("Most likely charged"),
+        sub: t("The car hasn't taken power since {time}: it's full, or it waits for its own charging schedule.", {time: fmtClock(k.idle_since)})};
       return {tone: "run", head: m.power_w > 0 ? t("Charging at {kw}", {kw: fmtKW(m.power_w)}) : t("Charging"), brief: t("Charging")};
     case "SuspendedEVSE":
       if (c.limit_a === 0 && c.pause_reason === "goal") return {tone: "ok", head: t("Goal reached")};
@@ -1240,11 +1251,12 @@ function connectorStatus(c, k) {
       if (c.limit_a === 0) return c.pause_until
         ? {tone: "warn", head: t("Paused until {time}", {time: fmtClock(c.pause_until)})}
         // In the evening the night line below says what this means for the morning.
-        : {tone: "warn", head: t("Paused by you"), sub: s && evening() ? "" : t("It won't charge until you resume.")};
+        : {tone: "warn", head: t("Paused by you"), sub: s ? "" : t("It won't charge until you resume.")};
       return {tone: "warn", head: t("Held back by the charger"), sub: t("The car is plugged in, but the charger isn't giving it power right now.")};
-    case "SuspendedEV": return {tone: "ok", head: t("Car isn't taking power"), sub: k.idle_since && k.session
-      ? t("Most likely the battery is full, or the car waits for its own charging schedule. Since {time}.", {time: fmtClock(k.idle_since)})
-      : t("It's full, or waiting for its own charging schedule.")};
+    case "SuspendedEV": return k.idle_since && k.session
+      ? {tone: "ok", head: t("Most likely charged"),
+         sub: t("The car hasn't taken power since {time}: it's full, or it waits for its own charging schedule.", {time: fmtClock(k.idle_since)})}
+      : {tone: "ok", head: t("Car isn't taking power"), sub: t("It's full, or waiting for its own charging schedule.")};
     case "Preparing": return {tone: "ok", head: t("Plugged in, about to start"), sub: s ? "" : t("Waiting for a start: a card, the app, or Start charging below.")};
     // The session has ended. "Done" only if nothing is still owed: a pause stopped it
     // (the e-Vision ends the session to pause), or a goal isn't met yet.
@@ -1382,14 +1394,19 @@ function pauseOutcome(c, k, end) {
 }
 function nightAnswer(c, k) {
   const m = k.meter || {};
-  if (!evening() || !k.session || stopping[`${c.id}:${k.id}`]) return null;
+  if (!k.session || stopping[`${c.id}:${k.id}`]) return null;
+  // Silent charger: no promise about the morning, whatever the last numbers said.
+  if (!c.online) return {tone: "warn", html: `<b>${t("Not known if it'll be charged by {time}", {time: fmtClock(morningTime())})}</b> <span class="muted">${
+    t("the charger has been silent since {time}", {time: fmtClock(c.last_seen)})}</span>`};
   if (stale) return k.status === "Charging" && m.power_w > 0
     ? {tone: "stale", html: t("If it's still charging like this, ") + unbold(estimate(c, k, m.power_w / 1000, new Date()))} : null;
   if (k.status === "Charging" && m.power_w > 0) return {tone: "", html: estimate(c, k, m.power_w / 1000, new Date())};
   if (c.limit_a === 0) return pauseOutcome(c, k, c.pause_until ? new Date(c.pause_until) : null);
   return null;
 }
-const nightRow = n => n ? `<p class="night ${n.tone}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${MOON}</svg><span>${n.html}</span></p>` : "";
+// The moon in the evening and at night; by day a clock, and a warning sign for a warning.
+const nightRow = n => n ? `<p class="night ${n.tone}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${
+  n.tone === "warn" ? ICONS.warn : evening() ? MOON : ICONS.pending}</svg><span>${n.html}</span></p>` : "";
 
 // A session stopped from here stays easy to start again, on every phone, until a new one starts.
 function stoppedHere(c, k) {
@@ -1433,7 +1450,7 @@ function renderConnector(c, k, many) {
   const action = s
     ? resumeBtn + restart + (c.limit_a !== 0 && !stoppingNow && !faulted ? `<button data-act="pause-menu" data-cid="${id}" aria-expanded="${editing[c.id] === "pause"}" aria-controls="editor-${id}" ${c.online ? "" : "disabled"}>${t("Pause…")}</button>` : "") +
       `<button data-act="stop" data-cid="${id}" data-conn="${k.id}" ${c.online && !stoppingNow ? "" : "disabled"}>${t("Stop session")}</button>`
-    : stopped ? restart
+    : stopped || faulted ? restart
     // Paused with the car plugged in: Start would be stopped again at once by the pause,
     // so the button ends the pause (and that starts charging).
     : c.limit_a === 0 && c.online && !c.disabled && !["Faulted", "Unavailable", "Available"].includes(k.status)
@@ -1441,7 +1458,8 @@ function renderConnector(c, k, many) {
           : c.pause_reason === "goal" ? t("Keep charging, end the goal") : t("Resume charging")}</button>`
     : (c.online && !c.disabled && !["Faulted", "Unavailable", "Available"].includes(k.status)
       // Primary only when a car is plugged in; with none, the charger would refuse or wait.
-      ? `<button class="${k.status === "Available" ? "" : "primary"}" data-act="start" data-cid="${id}" data-conn="${k.id}">${t("Start charging")}</button>` : "");
+      // Not primary under "Done, you can unplug": that would invite a restart by mistake.
+      ? `<button class="${k.status === "Available" || (k.status === "Finishing" && !(c.goal && !c.goal.reached)) ? "" : "primary"}" data-act="start" data-cid="${id}" data-conn="${k.id}">${t("Start charging")}</button>` : "");
   const lg = c.last_goal, lgText = lg && (lg.meta?.to_pct != null ? `${lg.meta.to_pct} %` : fmtKWh(lg.add_wh)) +
     (lg.by ? " " + t("by {time}", {time: fmtClock(nextOccurrence(hhmm(new Date(lg.by))))}) : "");
   const goalBtn = !c.goal && c.online && !c.disabled && !stale && !["Faulted", "Unavailable"].includes(k.status)
@@ -1499,7 +1517,7 @@ function untilEcho(c, value) {
   } else text = t("Until you resume.");
   const by = c.goal?.by && !c.goal.reached ? new Date(c.goal.by) : null;
   const missGoal = by && (!end || end >= by) ? " " + t("The goal's {time} won't be met.", {time: fmtClock(by)}) : "";
-  if (!evening() || !k?.session) return {text: text + missGoal, warn: !!missGoal};
+  if (!k?.session) return {text: text + missGoal, warn: !!missGoal};
   const o = pauseOutcome(c, k, end);
   return {text: `${text} ${plain(o.html)}${missGoal}`, warn: o.tone === "warn" || !!missGoal};
 }
@@ -1510,10 +1528,10 @@ function draftLine(c, v) {
   if (v !== c.limit_a) return t(kw ? "New: {a} A, about {kw}, not set yet" : "New: {a} A, not set yet", vars);
   return kw ? t("{a} A is about {kw}", vars) : "";
 }
-// In the evening, what the drafted limit means for the morning.
+// What the drafted limit means for the morning.
 function draftMorning(c, v) {
   const k = sessionConn(c), kw = kwAt(c, v);
-  return evening() && k?.session && kw && v !== c.limit_a ? plain(estimate(c, k, kw, new Date())) : "";
+  return k?.session && kw && v !== c.limit_a ? plain(estimate(c, k, kw, new Date())) : "";
 }
 
 // The charger takes its current from the ChargeRate key: no expiry, and a pause stops the session.
@@ -1640,6 +1658,9 @@ function renderLimit(c) {
   } else if (mode === "pause" && !c.connectors.some(k => k.session)) {
     editor = pauseEditor(c);
   }
+  if (paused && inSession && mode !== "limit" && !cls)
+    return `<div class="section compact" data-key="limit"><span>${now}</span>
+      <button class="quiet" data-act="edit" data-cid="${id}" aria-expanded="false" aria-controls="editor-${id}" ${dis}>${t("Change limit")}</button></div>`;
   if (c.limit_a == null && mode !== "limit" && !(mode === "pause" && !c.connectors.some(k => k.session)) && c.limit_state !== "pending" && c.limit_state !== "lapsed")
     return `<div class="section compact" data-key="limit"><span><span class="muted">${t("Current limit")}:</span> ${t("none")}</span>
       <button class="quiet" data-act="edit" data-cid="${id}" aria-expanded="false" aria-controls="editor-${id}" ${dis}>${t("Set a limit…")}</button></div>`;
@@ -1655,7 +1676,8 @@ function renderLimit(c) {
 function renderSafety(c) {
   const s = c.safety, fs = state.failsafe, rows = [], id = esc(c.id);
   const dismissed = new Set(fs.dismissed || []);
-  const how = (html, anchor) => `<div class="how">${html}${anchor ? ` <a href="${README}${anchor}" target="_blank" rel="noopener">${t("Guide")}</a>` : ""}</div>`;
+  // The how-to (env files, RFID, NTP) is for whoever set up the Pi; other accounts get one line.
+  const how = (html, anchor) => !state.me_main ? `<div class="how">${t("Whoever set up the Pi can fix this.")}</div>` : `<div class="how">${html}${anchor ? ` <a href="${README}${anchor}" target="_blank" rel="noopener">${t("Guide")}</a>` : ""}</div>`;
   const env = name => t("set <code>{name}</code> in <code>{file}</code> and restart the server", {name, file: ENV_FILE});
   const add = (level, text, fix = "", key = null, group = "night", short = null) => rows.push({level, text, fix, key, group, short});
   const charges = s && !s.error && s.autostart === "yes";
@@ -1731,7 +1753,7 @@ function renderSafety(c) {
   const item = r => `<li class="${r.level}">${icon(r.level, labels[r.level])}<div>${r.text}${r.level === "dismissed" ? ` <span class="muted">${t("(set aside)")}</span>` : r.fix}
       ${r.key && r.level === "warn" && (r.group !== "security" || state.me_main) ? `<div class="li-acts"><button class="quiet" data-act="dismiss" data-item="${r.key}">${t("Not now")}</button></div>` : ""}
       ${r.level === "dismissed" ? `<div class="li-acts"><button class="quiet" data-act="undismiss" data-item="${r.key}">${t("Show again")}</button></div>` : ""}</div></li>`;
-  const security = rows.filter(r => r.group === "security");
+  const security = state.me_main ? rows.filter(r => r.group === "security") : [];
   // What needs you first; the passing checks fold into one line.
   const todo = rows.filter(r => r.group !== "security" && r.level !== "ok");
   const passes = rows.filter(r => r.group !== "security" && r.level === "ok");
@@ -1760,7 +1782,8 @@ function fmtPhases(o, u, d) {
 // The live readings at the top of a session: voltage, current, power.
 function teleRow(c, k) {
   const m = k.meter || {};
-  if (!k.session || !c.online) return "";
+  // Only while the car draws power: 0,0 A while waiting or full reads like a fault.
+  if (!k.session || !c.online || k.status !== "Charging" || !(m.power_w > 0) || carIdle(k)) return "";
   // One number each; with several phases in use, "3× 16,0 A" (each phase is in Live data).
   const short = (o, u, d) => {
     const v = Object.values(o || {}).filter(x => typeof x === "number"), live = v.filter(x => x > 0);
@@ -1856,6 +1879,8 @@ function renderCharger(c) {
   const name = c.info.vendor ? `${esc(c.info.vendor)} ${esc(c.info.model)}` : "";
   const many = c.connectors.length > 1;
   const tag = stale ? ["", t("Unknown")] : c.online ? ["on", t("Online")] : ["", t("Offline")];
+  // Overnight safety sits high only when something needs doing; a calm summary goes last.
+  const safety = renderSafety(c), urgent = /class="section safety (bad|warn)\b/.test(safety);
   return `<section class="card" data-key="charger-${esc(c.id)}" aria-label="${t("Charger {id}", {id: esc(c.id)})}">
     <div class="ch-head">
       <div class="ch-name">${state.chargers.length > 1 || !name ? `<h2>${esc(c.id)}</h2>` : `<h2 class="sr-only">${t("Charger {id}", {id: esc(c.id)})}</h2>`}${name ? `<span>${name}</span>` : ""}</div>
@@ -1864,8 +1889,9 @@ function renderCharger(c) {
     ${c.connectors.map(k => renderConnector(c, k, many)).join("")}
     ${renderLimit(c)}
     ${renderLive(c)}
-    ${renderSafety(c)}
+    ${urgent ? safety : ""}
     ${renderMore(c)}
+    ${urgent ? "" : safety}
   </section>`;
 }
 
@@ -1930,7 +1956,7 @@ function showStale(e) {
       msg: esc(e.message[0].toUpperCase() + e.message.slice(1)), cmd: '<span class="muted">(journalctl -u ocpp-server)</span>'});
   } else {
     title = t("No answer from the Pi{since}. Retrying…", {since});
-    why = t("If you're away from home, check that your phone is on your home Wi-Fi or Tailscale.");
+    why = t("Check that your phone is online. At home, try {url}.", {url: "http://charge.local:8080"});
   }
   const html = icon("bad") + `<div><b>${title}</b><p>${why} ${promise}</p></div>`;
   if ($("#stale").innerHTML !== html) $("#stale").innerHTML = html;    // re-announced only when it changes
@@ -1967,7 +1993,7 @@ async function poll() {
     if (logFor && $("#log-dlg").open) loadLog();
   } catch (e) {
     lastErr = e;
-    $("#conn").textContent = t("Retrying…");
+    $("#conn").textContent = "";       // the banner says it
     if (!state && cache.state) { state = cache.state; lastOk = new Date(cache.at); }   // opened while the Pi is down
     showStale(e);
     if (!stale) {
@@ -2294,9 +2320,26 @@ document.addEventListener("click", e => {
   const bars = e.target.closest?.(".bars");
   if (!bars) return;
   const r = bars.getBoundingClientRect(), list = [...bars.children];
-  const i = Math.min(list.length - 1, Math.max(0, Math.floor((e.clientX - r.left - 18) / ((r.width - 36) / list.length))));
-  barPick = list[i]?.dataset.day === barPick ? null : list[i]?.dataset.day;
+  // A tap anywhere in the strip picks the nearest day (bars are thin); Enter/Space picks the focused one.
+  const i = e.detail === 0 && e.target.dataset?.day ? list.indexOf(e.target)
+    : Math.min(list.length - 1, Math.max(0, Math.floor((e.clientX - r.left - 18) / ((r.width - 36) / list.length))));
+  const day = list[i]?.dataset.day;
+  pickBar(day === barPick ? null : day, e.detail === 0 && day);
+});
+function pickBar(day, focusDay) {
+  barPick = day;
   renderHistory();
+  if (focusDay) { const el = $(`#history .bars [data-day="${focusDay}"]`); if (el) { el.tabIndex = 0; el.focus(); } }
+}
+document.addEventListener("keydown", e => {
+  const bar = e.target.closest?.(".bars [data-day]");
+  if (!bar) return;
+  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); bar.click(); return; }
+  const list = [...bar.parentElement.children], i = list.indexOf(bar);
+  const j = {ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: list.length - 1}[e.key];
+  if (j == null || !list[j]) return;
+  e.preventDefault();
+  pickBar(list[j].dataset.day, list[j].dataset.day);
 });
 function openGoal(cid, to) {
   const c = findCharger(cid), g = c.goal, cap = state.display.battery_kwh;
@@ -2304,11 +2347,11 @@ function openGoal(cid, to) {
   const level = goalLevel(c);
   // Changing a goal starts from where the car is now, not where it was when the goal was set.
   goalDraft = {cid, editing: !!g, mode: g ? (g.meta?.to_pct != null ? "pct" : "kwh") : last.mode || (cap ? "pct" : "kwh"),
-               from: g && level != null ? Math.round(level) : 30, to: g?.meta?.to_pct ?? last.to ?? 80,
+               from: level != null ? Math.round(level) : "", to: g?.meta?.to_pct ?? last.to ?? 80,
                kwh: g && g.meta?.to_pct == null ? Math.max(0.5, Math.round((g.add_wh - g.done_wh) / 100) / 10) : last.kwh ?? 10,
                by: g ? (g.by ? hhmm(new Date(g.by)) : "") : last.by !== undefined ? last.by : hhmm(morningTime())};
   if (to) Object.assign(goalDraft, {mode: "pct", to: +to, editing: false, from: level != null ? Math.round(level) : goalDraft.from});
-  renderGoalForm();
+  renderGoalForm(); snapDraft("goal-dlg");
   $("#goal-dlg").showModal();
   $("#goal-form [data-g=from], #goal-form [data-g=kwh]")?.select();
 }
@@ -2342,7 +2385,7 @@ function lastGoal(c) {
 }
 function goalWh(d) {
   const cap = state.display.battery_kwh;
-  if (d.mode === "pct") return cap && d.to > d.from ? cap * 1000 * (d.to - d.from) / 100 / EFF : 0;
+  if (d.mode === "pct") return cap && d.from !== "" && d.to > d.from ? cap * 1000 * (d.to - d.from) / 100 / EFF : 0;
   return (+d.kwh || 0) * 1000;
 }
 function renderGoalForm(error = "") {
@@ -2356,7 +2399,7 @@ function renderGoalForm(error = "") {
       carPlugged(c) ? "" : " " + t("No car is plugged in: the goal starts when you plug it in.")}</p>
     <div class="seg" role="group" aria-label="${t("Goal type")}">${seg("pct", t("Battery level"))}${seg("kwh", t("Energy"))}</div>
     ${d.mode === "pct" ? (cap ? `
-      <label class="f">${d.editing ? t("Battery now (%, estimated)") : t("Battery now (%)")}<input type="number" min="0" max="99" step="1" inputmode="numeric" data-g="from" value="${d.from}"></label>
+      <label class="f">${d.editing ? t("Battery now (%, estimated)") : t("Battery now (%)")}<input type="number" min="0" max="99" step="1" inputmode="numeric" data-g="from" value="${d.from}" placeholder="${t("e.g. 30")}" required></label>
       <div><div class="f" style="font-weight:550;font-size:14px">${t("Charge to")}</div>${chips("to", [60, 70, 80, 90, 100], "%")}</div>
       <p class="hint" style="margin:0">${t("The car doesn't tell the charger its battery level, so read it in the car or its app.")}</p>`
       : `<p class="form-error" style="margin:0">${t("Enter the battery size in Car settings first, or set the goal in kWh.")}</p>`) : `
@@ -2383,13 +2426,14 @@ $("#goal-form").addEventListener("input", e => {
 $("#goal-form").addEventListener("click", e => {
   const b = e.target.closest("button");
   if (!b) return;
-  if (b.dataset.cancel != null) return $("#goal-dlg").close();
+  if (b.dataset.cancel != null) return closeDraft("goal-dlg");
   if (b.dataset.mode) { goalDraft.mode = b.dataset.mode; return renderGoalForm(); }
   if (b.dataset.set) { goalDraft[b.dataset.set] = +b.dataset.v; renderGoalForm(); return $(`#goal-form [data-set="${b.dataset.set}"][data-v="${b.dataset.v}"]`)?.focus(); }
 });
 $("#goal-form").addEventListener("submit", async e => {
   e.preventDefault();
   const d = goalDraft, wh = goalWh(d);
+  if (d.mode === "pct" && d.from === "") return renderGoalForm(t("Enter the battery level now, as the car shows it."));
   if (d.mode === "pct" && !(d.to > d.from)) return renderGoalForm(t("The target must be above the level now."));
   if (wh < 100) return renderGoalForm(t("Enter how much to charge."));
   const body = {add_wh: Math.round(wh), by: d.by ? nextOccurrence(d.by).toISOString() : null,
@@ -2447,10 +2491,12 @@ function renderHistory() {
       <div><dd>${fmtKWh(month.wh)}</dd><dt>${t("this month")}</dt></div>
       ${month.priced ? `<div><dd>${fmtMoney(month.cost, month.currency || "")}</dd><dt>${t("cost")}</dt></div>` : ""}
       <div><dd>${month.n}</dd><dt>${tn(month.n, "session").split("\u00a0")[1]}</dt></div></dl>
-    <div class="bars" role="img" aria-label="${t("Energy per day over the last 31 days: {n} days with charging, at most {kwh}", {n: days.filter(d => d.wh).length, kwh: fmtKWh(peak)})}">${days.map(d =>
-      `<i class="${d.wh ? "" : "zero"} ${d.day.endsWith("-01") ? "m1" : ""} ${barPick === d.day ? "pick" : ""}" data-day="${esc(d.day)}" style="height:${d.wh ? Math.max(4, d.wh / peak * 100).toFixed(0) : 3}%" title="${esc(d.day)}: ${fmtKWh(d.wh)}"></i>`).join("")}</div>
+    <div class="bars" role="group" aria-label="${t("Energy per day over the last 31 days: {n} days with charging, at most {kwh}", {n: days.filter(d => d.wh).length, kwh: fmtKWh(peak)})}">${days.map((d, i) => {
+      // One tab stop: the picked day (or today); the arrow keys move between days.
+      const here = barPick ? barPick === d.day : i === days.length - 1;
+      return `<i role="button" tabindex="${here ? 0 : -1}" aria-pressed="${barPick === d.day}" aria-label="${esc(new Date(d.day).toLocaleDateString(locale(), {day: "numeric", month: "long"}))}: ${fmtKWh(d.wh || 0)}" class="${d.wh ? "" : "zero"} ${d.day.endsWith("-01") ? "m1" : ""} ${barPick === d.day ? "pick" : ""}" data-day="${esc(d.day)}" style="height:${d.wh ? Math.max(4, d.wh / peak * 100).toFixed(0) : 3}%" title="${esc(d.day)}: ${fmtKWh(d.wh)}"></i>`; }).join("")}</div>
     <div class="bars-axis" aria-hidden="true"><span>${days.length ? new Date(days[0].day).toLocaleDateString(locale(), {day: "numeric", month: "short"}) : ""}</span><span>${(() => { const d = barPick && days.find(x => x.day === barPick);
-      return d ? `${new Date(d.day).toLocaleDateString(locale(), {day: "numeric", month: "short"})}: ${fmtKWh(d.wh || 0)}` : t("tap a day · most {kwh}", {kwh: fmtKWh(peak)}); })()}</span><span>${t("today")}</span></div>` : "";
+      return d ? `${new Date(d.day).toLocaleDateString(locale(), {day: "numeric", month: "short"})}: ${fmtKWh(d.wh || 0)}` : t("pick a day · most {kwh}", {kwh: fmtKWh(peak)}); })()}</span><span>${t("today")}</span></div>` : "";
   const list = state.sessions.length ? `<ul class="rows">${state.sessions.slice(0, 5).map(s => sessionRow(s, live)).join("")}</ul>`
     : `<p class="muted" style="margin:0;padding:8px 18px">${t("No sessions yet.")}</p>`;
   morph(el, head + summary + list + (state.sessions.length ? `<div class="links">
@@ -2593,7 +2639,7 @@ let carDraft = null;
 function openCar() {
   const d = state.display;
   carDraft = {car_name: d.car_name || "", battery_kwh: d.battery_kwh ?? "", morning_hour: d.morning_hour};
-  renderCar();
+  renderCar(); snapDraft("car-dlg");
   $("#car-dlg").showModal();
 }
 function renderCar(error = "") {
@@ -2612,7 +2658,7 @@ $("#car-form").addEventListener("input", e => { const k = e.target.dataset.c; if
 $("#car-form").addEventListener("click", e => {
   const b = e.target.closest("button");
   if (!b) return;
-  if (b.dataset.cancel != null) return $("#car-dlg").close();
+  if (b.dataset.cancel != null) return closeDraft("car-dlg");
   if (b.dataset.car) { carDraft.battery_kwh = +b.dataset.car; if (!carDraft.car_name) carDraft.car_name = "Kona"; renderCar(); }
 });
 $("#car-form").addEventListener("submit", async e => {
@@ -2790,15 +2836,26 @@ function openTariff() {
   const T = state.tariff || {};
   tarDraft = {windows: T.windows?.length ? T.windows.map(w => ({...w, days: [...(w.days || EVERY_DAY)]})) : [{start: "22:00", end: "06:00", days: [...EVERY_DAY]}],
               price_low: T.price_low ?? null, price_high: T.price_high ?? null, currency: T.currency || "Kč", auto: !!T.auto};
-  renderTariff();
+  renderTariff(); snapDraft("tar-dlg");
   $("#tar-dlg").showModal();
+}
+// The low-rate hours that start today, from the draft: what the windows mean tonight.
+function tarToday(d) {
+  const day = (new Date().getDay() + 6) % 7;
+  const hours = d.windows.filter(w => w.days.includes(day) && w.start && w.end).map(w => `${w.start}–${w.end}`);
+  return hours.length ? t("Today ({day}): low rate {hours}", {day: dayName(day), hours: hours.join(", ")})
+                      : t("Today ({day}): no low-rate hours", {day: dayName(day)});
 }
 function renderTariff(error = "") {
   const d = tarDraft, mins = state.failsafe.lease_minutes;
   const price = (key, label) => `<label>${label}<input type="number" min="0" step="0.01" inputmode="decimal" data-p="${key}" value="${d[key] ?? ""}"></label>`;
   $("#tar-form").innerHTML = `
-    <p class="hint" style="margin:0 0 14px">${t("Pick the days for each window. Times are the Pi's. A window that ends before it starts runs past midnight and belongs to the day it starts on: 22:00–06:00 on Friday ends Saturday morning. The same start and end, like 00:00–00:00, is the whole day.")}</p>
-    <fieldset class="tar"><legend>${t("Low-rate hours")}</legend>
+    <label class="switch"><input type="checkbox" role="switch" data-p="auto" ${d.auto ? "checked" : ""}> <span>${t("Charge only at the low rate")}</span></label>
+    <p class="hint">${t("At the high rate the Pi pauses charging until the low rate starts. Charge now overrides it until the next high-rate period.")}${
+      state.chargers.some(rateMode) ? t(" If the Pi stops while it waits, the car charges again once you unplug it and plug it in.")
+      : mins > 0 ? t(" If the Pi stops, the charger goes back to full power within {m} min, also at the high rate.", {m: mins}) : t(" If the Pi stops while it waits, it stays paused.")}</p>
+    <fieldset class="tar" style="margin-top:22px"><legend>${t("Low-rate hours")}</legend>
+      <p class="tar-today" id="tar-today">${tarToday(d)}</p>
       <ul class="tar-windows">${d.windows.map((w, i) => `<li>
         <div class="tar-times">
           <input type="time" data-w="${i}" data-f="start" value="${esc(w.start)}" aria-label="${t("From")}">
@@ -2809,22 +2866,19 @@ function renderTariff(error = "") {
         <div class="tar-days" role="group" aria-label="${t("Days for {from}–{to}", {from: esc(w.start), to: esc(w.end)})}">${EVERY_DAY.map(day =>
           `<button type="button" class="chip" data-w="${i}" data-day="${day}" aria-pressed="${w.days.includes(day)}">${esc(dayName(day))}</button>`).join("")}</div></li>`).join("")}</ul>
       ${d.windows.length < 14 ? `<button type="button" data-add>${t("Add hours")}</button>` : ""}
+      <p class="hint">${t("Times are the Pi's. Hours that end before they start run past midnight and belong to the day they start on: 22:00–06:00 on Friday ends Saturday morning. 00:00–00:00 is the whole day.")}</p>
     </fieldset>
     <fieldset class="tar"><legend>${t("Prices per kWh")}</legend>
       <div class="tar-prices">${price("price_low", t("Low rate"))}${price("price_high", t("High rate"))}
         <label>${t("Currency")}<input type="text" maxlength="8" data-p="currency" value="${esc(d.currency)}"></label></div>
       <p class="hint">${t("Used to show what each session cost. Leave them empty if you don't want costs.")}</p>
     </fieldset>
-    <label class="switch"><input type="checkbox" role="switch" data-p="auto" ${d.auto ? "checked" : ""}> <span>${t("Charge only at the low rate")}</span></label>
-    <p class="hint">${t("At the high rate the Pi pauses charging until the low rate starts. Charge now overrides it until the next high-rate period.")}${
-      state.chargers.some(rateMode) ? t(" If the Pi stops while it waits, the car charges again once you unplug it and plug it in.")
-      : mins > 0 ? t(" If the Pi stops, the charger goes back to full power within {m} min, also at the high rate.", {m: mins}) : t(" If the Pi stops while it waits, it stays paused.")}</p>
     <p class="form-error" role="alert" ${error ? "" : "hidden"}>${esc(error)}</p>
     <div class="row-actions" style="margin-top:16px"><button class="primary" type="submit">${t("Save")}</button><button type="button" data-cancel>${t("Cancel")}</button></div>`;
 }
 $("#tar-form").addEventListener("input", e => {
   const el = e.target, d = tarDraft;
-  if (el.dataset.w != null) d.windows[+el.dataset.w][el.dataset.f] = el.value;
+  if (el.dataset.w != null) { d.windows[+el.dataset.w][el.dataset.f] = el.value; $("#tar-today").textContent = tarToday(d); }
   else if (el.dataset.p === "auto") d.auto = el.checked;
   else if (el.dataset.p === "currency") d.currency = el.value;
   else if (el.dataset.p) d[el.dataset.p] = el.value === "" ? null : Number(el.value);
@@ -2832,7 +2886,7 @@ $("#tar-form").addEventListener("input", e => {
 $("#tar-form").addEventListener("click", e => {
   const b = e.target.closest("button");
   if (!b) return;
-  if (b.dataset.cancel != null) return $("#tar-dlg").close();
+  if (b.dataset.cancel != null) return closeDraft("tar-dlg");
   if (b.dataset.day != null) {
     const w = tarDraft.windows[+b.dataset.w], day = +b.dataset.day;
     w.days = w.days.includes(day) ? w.days.filter(x => x !== day) : [...w.days, day].sort();
@@ -2946,6 +3000,15 @@ function renderNotify(error = "") {
     <div class="row-actions" style="margin-top:16px"><button class="primary" type="submit">${t("Save")}</button><button type="button" data-cancel>${t("Cancel")}</button></div>`;
 }
 const ntfMarkDirty = () => { const el = $("#ntf-unsaved"); if (el) el.hidden = !ntfDirty(); };
+// Tariff, car and goal: Cancel, × and Esc ask before dropping changes.
+const DRAFTS = {"goal-dlg": () => goalDraft, "car-dlg": () => carDraft, "tar-dlg": () => tarDraft}, draftAt = {};
+const snapDraft = id => { draftAt[id] = JSON.stringify(DRAFTS[id]()); };
+const draftDirty = id => !!DRAFTS[id]?.() && JSON.stringify(DRAFTS[id]()) !== draftAt[id];
+async function closeDraft(id) {
+  if (draftDirty(id) && !await ask({title: t("Discard the changes?"), action: t("Discard"), text: t("What you changed here isn't saved.")})) return;
+  $("#" + id).close();
+}
+for (const id of Object.keys(DRAFTS)) $("#" + id).addEventListener("cancel", e => { if (draftDirty(id)) { e.preventDefault(); closeDraft(id); } });
 async function ntfClose() {
   if (ntfDirty() && !await ask({title: t("Discard the changes?"), action: t("Discard"),
       text: t("The notification settings you changed aren't saved.")})) return;
@@ -3068,7 +3131,7 @@ document.querySelectorAll("dialog").forEach(d => d.addEventListener("close", () 
   if ($("#toasts").parentElement === d) document.body.append($("#toasts"));
 }));
 document.querySelectorAll("dialog [data-close]").forEach(b => b.addEventListener("click", () =>
-  b.closest("dialog").id === "ntf-dlg" ? ntfClose() : b.closest("dialog").close()));
+  b.closest("dialog").id === "ntf-dlg" ? ntfClose() : DRAFTS[b.closest("dialog").id] ? closeDraft(b.closest("dialog").id) : b.closest("dialog").close()));
 $("#log-dlg").addEventListener("close", () => { logFor = null; logEvents = []; logOpen.clear(); });
 
 // The fixed texts of the page, and the switch to the other language.

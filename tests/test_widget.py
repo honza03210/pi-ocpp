@@ -43,8 +43,8 @@ class TextTests(unittest.TestCase):
         c = charger("Charging", session={"energy_wh": 9000}, meter={"power_w": 0})
         c["connectors"][0]["idle_since"] = since
         w = widget_state(c, {}, "cs", NOW)
-        self.assertEqual(w["head"], "Auto si nebere proud")
-        self.assertTrue(w["sub"].startswith("Nejspíš je plné"))
+        self.assertEqual(w["head"], "Nejspíš nabito")
+        self.assertTrue(w["sub"].startswith("Auto si nebere proud od"))
 
     def test_waiting_for_the_low_rate(self):
         w = widget_state(charger("Finishing", limit_a=0, pause_reason="tariff",

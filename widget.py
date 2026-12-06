@@ -15,7 +15,7 @@ TEXT = {
         "offline": ("Nabíječka je offline", "Naposledy {time}"),
         "charging": "Nabíjí {kw}",
         "charging_bare": "Nabíjí",
-        "full": ("Auto si nebere proud", "Nejspíš je plné, od {time}"),
+        "full": ("Nejspíš nabito", "Auto si nebere proud od {time}"),
         "tariff": ("Čeká na nízký tarif", "Začne v {time}"),
         "goal": ("Cíl splněn", "Nabíjení je pozastavené"),
         "paused_until": ("Pozastaveno", "Do {time}"),
@@ -36,7 +36,7 @@ TEXT = {
         "offline": ("Charger offline", "Last heard {time}"),
         "charging": "Charging at {kw}",
         "charging_bare": "Charging",
-        "full": ("Car isn't taking power", "Most likely full, since {time}"),
+        "full": ("Most likely charged", "The car hasn't taken power since {time}"),
         "tariff": ("Waiting for the low rate", "Starts at {time}"),
         "goal": ("Goal reached", "Charging is paused"),
         "paused_until": ("Paused", "Until {time}"),
@@ -184,7 +184,7 @@ def _icon(w: dict) -> str:
     """A Material icon from those the app is documented to include."""
     if not w["online"] or w["status"] == "Faulted":
         return "error"
-    if w["head"].startswith(("Auto si nebere", "Car isn't")):
+    if w["head"] in (TEXT["cs"]["full"][0], TEXT["en"]["full"][0]):
         return "battery_full"
     return {"run": "bolt", "warn": "pause", "bad": "warning"}.get(w["tone"]) or \
         ("schedule" if w["sub"] and w["tone"] == "idle" and w["status"] != "Available" else

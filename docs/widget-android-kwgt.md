@@ -66,7 +66,7 @@ Save (disk icon, top right). KWGT fetches the address again every few minutes on
 | Field | Example | |
 |---|---|---|
 | `head` | `Nabíjí 2,1 kW` | the state, ready to show |
-| `sub` | `Nejspíš je plné, od 05:12` | a detail line, may be empty |
+| `sub` | `Auto si nebere proud od 05:12` | a detail line, may be empty |
 | `tone` | `run` | `run`, `ok`, `idle`, `warn`, `bad`: for a colour |
 | `live` | `2,1 kW · 9,6 A · 229 V` | while charging, else empty |
 | `session` | `nabito 3,46 kWh` | this session's energy, else empty |
