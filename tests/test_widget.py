@@ -29,6 +29,10 @@ class TextTests(unittest.TestCase):
         self.assertEqual(w["live"], "2,1 kW · 9,6 A · 229 V")
         self.assertEqual(w["session"], "nabito 3,46 kWh")
 
+    def test_charging_before_the_first_reading(self):
+        w = widget_state(charger("Charging", session={"energy_wh": 0}, meter={"power_w": 0}), {}, "cs", NOW)
+        self.assertEqual(w["head"], "Nabíjí")
+
     def test_three_phases(self):
         w = widget_state(charger("Charging", session={"energy_wh": 0},
                                  meter={"power_w": 11000, "current_a": {"L1": 16, "L2": 16, "L3": 16}}), {}, "en", NOW)

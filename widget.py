@@ -14,6 +14,7 @@ TEXT = {
     "cs": {
         "offline": ("Nabíječka je offline", "Naposledy {time}"),
         "charging": "Nabíjí {kw}",
+        "charging_bare": "Nabíjí",
         "full": ("Auto si nebere proud", "Nejspíš je plné, od {time}"),
         "tariff": ("Čeká na nízký tarif", "Začne v {time}"),
         "goal": ("Cíl splněn", "Nabíjení je pozastavené"),
@@ -34,6 +35,7 @@ TEXT = {
     "en": {
         "offline": ("Charger offline", "Last heard {time}"),
         "charging": "Charging at {kw}",
+        "charging_bare": "Charging",
         "full": ("Car isn't taking power", "Most likely full, since {time}"),
         "tariff": ("Waiting for the low rate", "Starts at {time}"),
         "goal": ("Goal reached", "Charging is paused"),
@@ -103,7 +105,8 @@ def widget_state(c: dict, display: dict, lang: str = "cs", now: datetime | None 
         tone, (head, sub) = "bad", T["offline"]
         sub = sub.format(time=_clock(c.get("last_seen")))
     elif status == "Charging" and not idle:
-        tone, head, sub = "run", T["charging"].format(kw=kw(m.get("power_w") or 0)), ""
+        # no reading yet (just after a restart): no "0,0 kW"
+        tone, head, sub = "run", T["charging"].format(kw=kw(m["power_w"])) if m.get("power_w") else T["charging_bare"], ""
     elif idle:
         tone, (head, sub) = "ok", T["full"]
         sub = sub.format(time=_clock(idle_since))
