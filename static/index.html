@@ -299,6 +299,11 @@
                margin: 0 0 10px; padding: 8px 10px; background: var(--sunk); border-radius: 8px; }
 
   /* The hero: how much the car got, and how it's going */
+  .tele { display: flex; flex-wrap: wrap; gap: 6px 0; margin: 10px 0 0; padding: 0; }
+  .tele div { display: flex; flex-direction: column-reverse; padding: 0 16px; border-left: 1px solid var(--line); }
+  .tele div:first-child { padding-left: 0; border-left: 0; }
+  .tele dt { color: var(--muted); font-size: 12px; }
+  .tele dd { margin: 0; font-size: 18px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .big { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin: 10px 0 0; }
   .big strong { font-size: 40px; line-height: 1.05; font-weight: 700; letter-spacing: -.02em; }
   .big span { color: var(--muted); font-size: 15px; }
@@ -1441,6 +1446,7 @@ function renderConnector(c, k, many) {
     ${many ? `<div class="conn-label">${t("Connector {id}", {id: k.id})}</div>` : ""}
     <div class="headline"><span class="dot ${st.tone}" aria-hidden="true"></span><h3>${head}</h3></div>
     ${st.sub ? `<p class="sub ${st.tone === "bad" ? "bad" : ""}">${st.sub}</p>` : ""}
+    ${teleRow(c, k)}
     ${big}
     ${c.goal ? renderGoal(c) : nightRow(nightAnswer(c, k))}
     ${facts.length ? `<dl class="facts">${facts.map(([l, v]) => `<div><dt>${l}</dt><dd>${v}</dd></div>`).join("")}</dl>` : ""}
@@ -1728,21 +1734,35 @@ function renderSafety(c) {
   </details>`;
 }
 
+const fmtUnit = (x, u, d = 0) => num((+x).toFixed(d)) + "\u00a0" + u;
+// "215 V", or per phase when more than one has a reading: "L1 230 · L2 231 · L3 229 V".
+function fmtPhases(o, u, d) {
+  const e = Object.entries(o || {}).filter(([, v]) => typeof v === "number");
+  const live = e.filter(([, v]) => v > 0);
+  if (!e.length) return null;
+  if (live.length <= 1) return fmtUnit((live[0] || e[0])[1], u, d);
+  return live.map(([p, v]) => `${esc(p)}\u00a0${num(v.toFixed(d))}`).join(" · ") + "\u00a0" + u;
+}
+// The live readings at the top of a session: voltage, current, power.
+function teleRow(c, k) {
+  const m = k.meter || {};
+  if (!k.session || !c.online) return "";
+  // One number each; with several phases in use, "3× 16,0 A" (each phase is in Live data).
+  const short = (o, u, d) => {
+    const v = Object.values(o || {}).filter(x => typeof x === "number"), live = v.filter(x => x > 0);
+    return !v.length ? null : (live.length > 1 ? live.length + "×\u00a0" : "") + fmtUnit(Math.max(...v), u, d);
+  };
+  const tiles = [[t("Voltage"), short(m.voltage_v, "V", 0)], [t("Current"), short(m.current_a, "A", 1)],
+                 [t("Power"), m.power_w != null ? fmtKW(m.power_w) : null]].filter(([, v]) => v != null);
+  return tiles.length ? `<dl class="tele">${tiles.map(([l, v]) => `<div><dt>${l}</dt><dd>${v}</dd></div>`).join("")}</dl>` : "";
+}
 const skewClock = skew => new Date(Date.now() + skew * 1000).toLocaleTimeString(locale(), {hour: "numeric", minute: "2-digit", second: "2-digit"});
 // The charger's clock ticks on between refreshes.
 setInterval(() => document.querySelectorAll("[data-skew]").forEach(el => { el.textContent = skewClock(+el.dataset.skew); }), 1000);
 // What the charger measures right now, and its own clock.
 function renderLive(c) {
   const k = sessionConn(c), m = k?.meter || {}, s = k?.session, id = esc(c.id);
-  const unit = (x, u, d = 0) => num((+x).toFixed(d)) + "\u00a0" + u;
-  // "215 V", or per phase when more than one has a reading: "L1 230 · L2 231 · L3 229 V".
-  const phases = (o, u, d) => {
-    const e = Object.entries(o || {}).filter(([, v]) => typeof v === "number");
-    const live = e.filter(([, v]) => v > 0);
-    if (!e.length) return null;
-    if (live.length <= 1) return unit((live[0] || e[0])[1], u, d);
-    return live.map(([p, v]) => `${esc(p)}\u00a0${num(v.toFixed(d))}`).join(" · ") + "\u00a0" + u;
-  };
+  const unit = fmtUnit, phases = fmtPhases;
   const clock = c.clock_skew != null && c.online
     ? `<span data-skew="${c.clock_skew}">${skewClock(c.clock_skew)}</span>` +
       (Math.abs(c.clock_skew) >= 5 ? ` <span class="muted">(${t(c.clock_skew > 0 ? "{s} s ahead" : "{s} s behind", {s: Math.round(Math.abs(c.clock_skew))})})</span>` : "")
