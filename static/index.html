@@ -1425,6 +1425,11 @@ function renderConnector(c, k, many) {
     ? resumeBtn + restart + (c.limit_a !== 0 && !stoppingNow && !faulted ? `<button data-act="pause-menu" data-cid="${id}" aria-expanded="${editing[c.id] === "pause"}" aria-controls="editor-${id}" ${c.online ? "" : "disabled"}>${t("Pause…")}</button>` : "") +
       `<button data-act="stop" data-cid="${id}" data-conn="${k.id}" ${c.online && !stoppingNow ? "" : "disabled"}>${t("Stop session")}</button>`
     : stopped ? restart
+    // Paused with the car plugged in: Start would be stopped again at once by the pause,
+    // so the button ends the pause (and that starts charging).
+    : c.limit_a === 0 && c.online && !c.disabled && !["Faulted", "Unavailable", "Available"].includes(k.status)
+      ? `<button class="primary" data-act="resume" data-cid="${id}">${c.pause_reason === "tariff" ? t("Charge now (high rate)")
+          : c.pause_reason === "goal" ? t("Keep charging, end the goal") : t("Resume charging")}</button>`
     : (c.online && !c.disabled && !["Faulted", "Unavailable", "Available"].includes(k.status)
       // Primary only when a car is plugged in; with none, the charger would refuse or wait.
       ? `<button class="${k.status === "Available" ? "" : "primary"}" data-act="start" data-cid="${id}" data-conn="${k.id}">${t("Start charging")}</button>` : "");
@@ -1597,7 +1602,7 @@ function renderLimit(c) {
     `<button data-act="${act}" data-cid="${id}" aria-expanded="${open}" aria-controls="editor-${id}" ${dis}>${label}</button>`;
   const inSession = c.connectors.some(k => k.session);
   const buttons = `<div class="row-actions main">${paused && !inSession
-    ? `<button class="primary" data-act="resume" data-cid="${id}" ${dis}>${c.pause_reason === "tariff" ? t("Charge now (high rate)") : t("Resume at {a} A", {a: resumeAmps(c)})}</button>
+    ? `<button class="${c.connectors.some(k => !["Available", "Faulted", "Unavailable"].includes(k.status)) ? "" : "primary"}" data-act="resume" data-cid="${id}" ${dis}>${c.pause_reason === "tariff" ? t("Charge now (high rate)") : t("Resume at {a} A", {a: resumeAmps(c)})}</button>
        ${toggle("pause-menu", t("Change pause…"), mode === "pause")}${toggle("edit", t("Change limit"), mode === "limit")}`
     : `${toggle("edit", t("Change limit"), mode === "limit")}${c.connectors.some(k => k.session) ? "" : toggle("pause-menu", t("Pause…"), mode === "pause")}`}</div>`;
 

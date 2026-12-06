@@ -88,6 +88,26 @@ class ChargeRateTests(SimTestCase):
         await eventually(lambda: not self.charger.transactions and self.box.tx_id is None,
                          what="session stopped again")
 
+    async def test_a_refused_stop_during_the_pause_is_tried_again(self):
+        # the e-Vision answers Rejected to a stop sent right after the start
+        from chargepoint import Charger, CommandError
+        await self.connect()
+        await self.charger.set_limit(0)
+        self.charger.PAUSE_STOP_RETRY_S = 0.1
+        real, calls = Charger._remote_stop_for_pause, []
+
+        async def refuse_first(cp, cid):
+            calls.append(cid)
+            if len(calls) == 1:
+                raise CommandError("charger answered Rejected")
+            return await real(cp, cid)
+        Charger._remote_stop_for_pause = refuse_first
+        self.addCleanup(setattr, Charger, "_remote_stop_for_pause", real)
+        await self.sim.start_tx("plug-and-charge")
+        await eventually(lambda: not self.charger.transactions and self.box.tx_id is None,
+                         what="session stopped on the second try")
+        self.assertEqual(len(calls), 2)
+
     async def test_the_tariff_pause_and_the_cheap_hours(self):
         await self.connect()
         await self.charger.set_limit(12)

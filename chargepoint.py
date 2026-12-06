@@ -1604,6 +1604,8 @@ class Charger(_ChargePoint):
         self._log("--", f"paused: stopping the session on connector {connector_id}")
         await self.remote_stop(connector_id)
 
+    PAUSE_STOP_RETRY_S = 5.0
+
     async def _stop_while_paused(self, connector_id: int) -> None:
         """A session started during a "rate" pause (the car was plugged in): stop it."""
         await asyncio.sleep(0.5)
@@ -1611,10 +1613,16 @@ class Charger(_ChargePoint):
         if last is not None and time.monotonic() - last < RATE_STOP_EVERY_S:
             log.warning("%s: a session started again right after the pause stopped one; leaving it", self.id)
             return
-        try:
-            await self._remote_stop_for_pause(connector_id)
-        except CommandError as e:
-            log.warning("%s: could not stop the session during the pause: %s", self.id, e)
+        # The e-Vision refuses a stop half a second after the start (still preparing): try again.
+        for attempt in range(4):
+            try:
+                await self._remote_stop_for_pause(connector_id)
+                return
+            except CommandError as e:
+                log.warning("%s: could not stop the session during the pause: %s", self.id, e)
+            await asyncio.sleep(self.PAUSE_STOP_RETRY_S)
+            if self.limit_a != 0 or connector_id not in self.transactions:
+                return                                  # resumed, or it stopped by itself
 
     async def _start_plugged(self) -> str | None:
         """Start a session on each connector where a car waits without one."""
