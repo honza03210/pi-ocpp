@@ -936,6 +936,11 @@ def build_web_app(cs: CentralSystem) -> web.Application:
         c = next((x for x in chargers if x.id == want), None) if want else (chargers[0] if chargers else None)
         headers = {"Cache-Control": "no-store", "Access-Control-Allow-Origin": "*"}
         lang = request.query.get("lang", cfg.notify_lang)
+        if c is None and request.path.endswith("/android") and not want:
+            # Just after the Pi starts, before the charger is back: a layout, not an error.
+            text = "Nabíječka se připojuje…" if lang == "cs" else "The charger is connecting…"
+            return web.json_response({"update_interval_sec": 15, "rows": [{"cols": [
+                {"text": text, "weight": "12", "color": widget_mod.MUTED_HEX, "icon": "schedule"}]}]}, headers=headers)
         if c is None:
             return web.json_response({"ok": False, "error": "no such charger" if want else "no charger yet"},
                                      status=404, headers=headers)

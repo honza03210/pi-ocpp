@@ -111,5 +111,17 @@ class EndpointTests(SimTestCase):
         self.assertEqual(d["buttons"][0]["url"], "https://yappr.cz/")
         self.assertIn("rows", d)
 
+
+class NoChargerYetTests(SimTestCase):
+    async def test_android_gets_a_layout_not_an_error(self):
+        await self.start_server()                     # the charger hasn't connected yet
+        client = TestClient(TestServer(build_web_app(self.cs)))
+        await client.start_server()
+        self.addAsyncCleanup(client.close)
+        r = await client.get("/api/widget/android")
+        self.assertEqual(r.status, 200)
+        self.assertIn("připojuje", (await r.json())["rows"][0]["cols"][0]["text"])
+        self.assertEqual((await client.get("/api/widget")).status, 404)
+
 if __name__ == "__main__":
     unittest.main()
