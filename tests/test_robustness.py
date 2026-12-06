@@ -357,6 +357,47 @@ class EVisionStopTests(SimTestCase):
                          [("2026-12-06T10:22:40.830+00:00", "2026-12-06T11:00:00Z"), ("2026-12-05T10:00:00+01:00", None)])
 
 
+class LiveReadingTests(SimTestCase):
+    """While a page is on screen and the car charges, the Pi asks for a reading every few seconds."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        with mock.patch.object(Charger, "LIVE_EVERY_S", 0.2):
+            await self.start_server()
+            self.sim = await self.connect_sim()
+        self.charger.LIVE_EVERY_S, self.charger.WATCH_S = 0.2, 1.0
+        await asyncio.sleep(0.3)
+        self.sim.box.status = "Charging"
+        await self.sim.call(call.StartTransaction(connector_id=1, id_tag="t", meter_start=0,
+                                                  timestamp=datetime.now(timezone.utc).isoformat()))
+        await self.sim.call(call.StatusNotification(connector_id=1, error_code="NoError", status="Charging"))
+        self.triggers = 0
+        real = Charger.trigger
+
+        async def counting(cp, message, connector_id=None):
+            if message == "MeterValues":
+                self.triggers += 1
+            return await real(cp, message, connector_id)
+        patcher = mock.patch.object(Charger, "trigger", counting)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    async def test_readings_come_often_only_while_watched(self):
+        await asyncio.sleep(1.0)
+        self.assertEqual(self.triggers, 0)              # nobody watching
+        before = len(self.charger.events)
+        self.charger.watch()
+        await asyncio.sleep(0.9)
+        self.assertGreaterEqual(self.triggers, 2)
+        self.assertIsNotNone(self.charger.meter[1].get("energy_wh"))
+        # the requests and readings stay out of the message log
+        self.assertFalse([e for e in list(self.charger.events)[before:] if "MeterValues" in e["msg"]])
+        await asyncio.sleep(1.2)                         # the page went away
+        n = self.triggers
+        await asyncio.sleep(0.6)
+        self.assertEqual(self.triggers, n)
+
+
 class BrowserOnOcppPortTests(SimTestCase):
     """http://charge.local/ hits an OCPP port (80): a browser is sent to the web page."""
 

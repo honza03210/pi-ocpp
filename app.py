@@ -877,6 +877,9 @@ def build_web_app(cs: CentralSystem) -> web.Application:
             return None
 
     async def state(request):
+        if request.query.get("watch") == "1":       # the page is on screen: live readings
+            for c in cs.chargers.values():
+                c.watch()
         try:
             sessions = await cs.store.recent_sessions(20)
         except sqlite3.Error as e:   # the live view still works without the history

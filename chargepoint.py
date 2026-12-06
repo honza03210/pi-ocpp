@@ -269,6 +269,9 @@ class Charger(_ChargePoint):
         self.meter: dict[int, dict] = {}          # connector id -> latest readings
         self.transactions: dict[int, dict] = {}   # connector id -> running session
         self.events: deque = deque(maxlen=200)    # raw OCPP traffic, for the log view
+        self.watched_until = 0.0                  # monotonic: a page shows this charger until then
+        self._hush_until = 0.0                    # live readings asked for: kept out of the log
+        self._hushed: set = set()                 # their message ids
         self.limit_a: float | int | None = None   # loaded from the database by load()
         self.limit_expires: str | None = None     # when the charger drops the limit on its own
         self.lease_error: str | None = None       # why the last renewal failed (None = it worked)
@@ -395,6 +398,8 @@ class Charger(_ChargePoint):
 
     def _log(self, direction: str, text) -> None:
         text = text.decode(errors="replace") if isinstance(text, bytes) else str(text)
+        if self._hushed_message(text):
+            return
         if len(text) > 800:
             text = text[:800] + "…"
         self.events.append({"ts": utcnow(), "dir": direction, "msg": text})
@@ -488,6 +493,7 @@ class Charger(_ChargePoint):
         the lease loop. One request at a time: the evpartner e-Vision drops a request
         that arrives while it waits for the answer to one of its own messages."""
         spawn(self.liveness_loop())          # from the start: the checks below can hang on a dead link
+        spawn(self.live_loop())
         try:
             await self._wait_for_boot()
             try:
@@ -529,6 +535,57 @@ class Charger(_ChargePoint):
                 log.info("%s: HeartbeatInterval set to %d s (was %s)", self.id, want, pick(key, "value"))
         except Exception as e:      # only slower offline detection; the probe still works
             log.info("%s: could not set HeartbeatInterval: %s", self.id, e)
+
+    # -- live readings while someone watches ------------------------------------------
+    LIVE_EVERY_S = 5.0      # how often to ask for a reading while a page is open
+    WATCH_S = 12.0          # a page polls every 3 s; this long after its last poll, nobody watches
+    LIVE_BACKOFF_S = 60.0   # after the charger refuses or doesn't answer
+
+    def watch(self) -> None:
+        """A page on screen shows this charger: ask for readings more often for a while."""
+        self.watched_until = time.monotonic() + self.WATCH_S
+
+    def _hushed_message(self, text: str) -> bool:
+        """The requests for live readings and their answers stay out of the message log:
+        every 5 s they'd push everything else out of it within minutes."""
+        if time.monotonic() > self._hush_until:
+            self._hushed.clear()
+            return False
+        try:
+            msg = json.loads(text)
+            uid = msg[1]
+        except (ValueError, TypeError, IndexError, KeyError):
+            return False
+        if uid in self._hushed:
+            return True
+        if msg[0] == 2 and (msg[2] == "MeterValues" or
+                            (msg[2] == "TriggerMessage" and msg[3].get("requestedMessage") == "MeterValues")):
+            self._hushed.add(uid)
+            return True
+        return False
+
+    def _charging_connector(self) -> int | None:
+        return next((cid for cid in self.transactions
+                     if self.connectors.get(cid, {}).get("status") == "Charging"), None)
+
+    async def live_loop(self) -> None:
+        """While a page is open and the car charges, ask the charger for a reading every
+        LIVE_EVERY_S (TriggerMessage MeterValues, read-only): the e-Vision sends its own only
+        about every 30 s. Nobody watching, nothing extra is sent."""
+        while self.online:
+            await asyncio.sleep(self.LIVE_EVERY_S)
+            cid = self._charging_connector()
+            if not self.online or cid is None or time.monotonic() > self.watched_until:
+                continue
+            updated = parse_ts(self.meter.get(cid, {}).get("updated"))
+            if updated is not None and (datetime.now(timezone.utc) - updated).total_seconds() < self.LIVE_EVERY_S - 1:
+                continue                                 # a reading just came by itself
+            self._hush_until = time.monotonic() + 4
+            try:
+                await asyncio.wait_for(self.trigger("MeterValues", cid), 10)
+            except Exception as e:
+                log.info("%s: no live reading (%s); asking again in %.0f s", self.id, e, self.LIVE_BACKOFF_S)
+                await asyncio.sleep(self.LIVE_BACKOFF_S)
 
     async def liveness_loop(self) -> None:
         """Notice a charger that's gone without closing the connection (power or Wi-Fi

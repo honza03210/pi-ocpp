@@ -964,7 +964,7 @@ const CS = {
   "Charger's clock": "Čas nabíječky", "Last reading": "Poslední měření",
   "{s} s ahead": "napřed o {s} s", "{s} s behind": "pozadu o {s} s",
   "No readings from the charger yet.": "Nabíječka zatím nic nenaměřila.",
-  "The charger sends readings while it charges, about every half a minute.": "Nabíječka posílá měření během nabíjení, zhruba každou půlminutu.",
+  "While the car charges and this page is open, the Pi asks the charger for a reading every 5 seconds.": "Během nabíjení, když máte tuto stránku otevřenou, si Pi říká nabíječce o měření každých 5 sekund.",
   // critique round 1
   "Remind me to plug the car in": "Připomenout zapojení auta", "When no car is plugged in in the evening": "Když večer není auto zapojené",
   "First": "Poprvé", "Then": "Opakovat", "Last": "Naposledy", "only once": "jen jednou", "15 min later": "po 15 min",
@@ -1781,7 +1781,7 @@ function renderLive(c) {
   return `<details class="section more" data-live="${id}" data-key="live" ${openLive.has(c.id) ? "open" : ""}>
     <summary><span role="heading" aria-level="4">${t("Live data")}</span><span class="muted" style="font-weight:400;font-size:13px">${t("voltage, current, meter, clock")}</span>${chev}</summary>
     ${rows.length ? `<dl class="kv">${rows.map(([l, v]) => `<dt>${l}</dt><dd>${v}</dd>`).join("")}</dl>` : `<p class="hint">${t("No readings from the charger yet.")}</p>`}
-    <p class="hint">${t("The charger sends readings while it charges, about every half a minute.")}</p>
+    <p class="hint">${t("While the car charges and this page is open, the Pi asks the charger for a reading every 5 seconds.")}</p>
   </details>`;
 }
 
@@ -1941,7 +1941,8 @@ function settleStops() {
 
 async function poll() {
   try {
-    state = await api("/api/state");
+    // "watch": the page is on screen, so the Pi asks the charger for readings every few seconds.
+    state = await api(document.visibilityState === "visible" ? "/api/state?watch=1" : "/api/state");
     lastOk = new Date(); lastErr = null;
     cache.state = state; cache.at = lastOk.toISOString(); saveCache();
     if (stale) { stale = false; document.body.classList.remove("stale"); for (const id of ["chargers", "history", "settings"]) $("#" + id).inert = false; }

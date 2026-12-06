@@ -6,6 +6,7 @@ timed pauses, and a disable the charger scheduled for the end of a session.
 from __future__ import annotations
 
 import base64
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 
@@ -154,6 +155,13 @@ class ApiTests(SimTestCase):
     async def test_state_has_the_display_settings(self):
         r = await self.client.get("/api/state", headers=self.auth)
         self.assertEqual((await r.json())["display"], {"morning_hour": 6, "battery_kwh": 60, "car_name": ""})
+
+    async def test_only_a_page_on_screen_asks_for_live_readings(self):
+        charger = self.cs.chargers[CID]
+        await self.client.get("/api/state", headers=self.auth)
+        self.assertLess(charger.watched_until, time.monotonic())
+        await self.client.get("/api/state?watch=1", headers=self.auth)
+        self.assertGreater(charger.watched_until, time.monotonic())
 
     async def test_safety_suggestions_can_be_dismissed_for_every_device(self):
         post = lambda body: self.client.post("/api/safety/dismiss", json=body, headers=self.auth)
