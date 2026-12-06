@@ -213,7 +213,14 @@
 
   /* Dialogs */
   dialog { border: 0; border-radius: var(--radius); background: var(--surface); color: var(--text);
-           width: min(760px, 94vw); max-height: 88vh; padding: 0; box-shadow: 0 12px 40px rgba(0,0,0,.25); }
+           width: min(760px, 94vw); max-height: 88vh; max-height: 88dvh; padding: 0; box-shadow: 0 12px 40px rgba(0,0,0,.25); }
+  /* The head with × stays put and only the body scrolls: on an iPhone the whole sheet used to
+     scroll (and the page behind it), so the × could end up out of reach. dvh: the height that's
+     actually visible with Safari's address bar showing (vh is the height without it). */
+  dialog[open]:not(.ask) { display: flex; flex-direction: column; overflow: hidden; }
+  dialog:not(.ask) > .dlg-head { flex: none; position: static; }
+  dialog:not(.ask) > .dlg-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  html:has(dialog[open]) { overflow: hidden; }
   dialog::backdrop { background: rgba(10, 14, 13, .5); }
   dialog.ask { width: min(440px, 92vw); }
   dialog.ask form { padding: 20px; }
@@ -278,7 +285,7 @@
   .dlg-head .icon-btn svg { width: 20px; height: 20px; }
   /* On a phone a dialog is a sheet from the bottom: its buttons are where the thumb is. */
   @media (max-width: 560px) {
-    dialog:not(.ask) { width: 100vw; max-width: 100vw; max-height: 92vh; margin: auto 0 0; border-radius: var(--radius) var(--radius) 0 0;
+    dialog:not(.ask) { width: 100vw; max-width: 100vw; max-height: 92vh; max-height: 92dvh; margin: auto 0 0; border-radius: var(--radius) var(--radius) 0 0;
                        padding-bottom: env(safe-area-inset-bottom); }
     dialog:not(.ask) .row-actions > button.primary { flex: 1 1 auto; }
   }
