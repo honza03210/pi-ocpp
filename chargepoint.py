@@ -15,7 +15,7 @@ from collections import deque
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from ocpp.exceptions import OCPPError
+from ocpp.exceptions import OCPPError, TypeConstraintViolationError
 from ocpp.routing import on
 from ocpp.v16 import ChargePoint as _ChargePoint
 from ocpp.v16 import call, call_result
@@ -854,8 +854,18 @@ class Charger(_ChargePoint):
         extra = {"id_tag_info": {"status": self._tag_status(id_tag, timestamp)}} if id_tag else {}
         return call_result.StopTransaction(**extra)
 
-    @on("MeterValues")
-    async def on_meter_values(self, connector_id, meter_value, **kw):
+    # The e-Vision sends "transactionId": null with readings outside a session (e.g. after
+    # Refresh status), which the schema forbids; so this message is checked here instead.
+    @on("MeterValues", skip_schema_validation=True)
+    async def on_meter_values(self, connector_id=None, meter_value=None, **kw):
+        if isinstance(connector_id, bool) or not isinstance(connector_id, int) or connector_id < 0 \
+                or not isinstance(meter_value, list) or not meter_value:
+            raise TypeConstraintViolationError(description="MeterValues needs a connectorId and a list of meterValue")
+        meter_value = [mv for mv in meter_value
+                       if isinstance(mv, dict) and isinstance(pick(mv, "sampled_value", "sampledValue"), list)]
+        for mv in meter_value:
+            key = "sampled_value" if "sampled_value" in mv else "sampledValue"
+            mv[key] = [sv for sv in mv[key] if isinstance(sv, dict) and isinstance(sv.get("value"), str)]
         self._apply_meter_values(connector_id, meter_value)
         await self._learn_watts_per_amp(self.meter.get(connector_id, {}))
         await self._split_energy(connector_id)

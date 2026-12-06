@@ -173,6 +173,32 @@ class MeterTests(SimTestCase):
     def meter(self) -> dict:
         return self.charger.meter[1]
 
+    async def raw(self, payload: dict):
+        """Sends a MeterValues frame as is, bypassing the simulator's own schema checks."""
+        from ocpp.messages import Call
+        msg = Call(unique_id=f"raw-{id(payload)}", action="MeterValues", payload=payload)
+        await self.sim._send(msg.to_json())
+        return await self.sim._get_specific_response(msg.unique_id, 5)
+
+    async def test_a_reading_outside_a_session_with_a_null_transaction_is_accepted(self):
+        # exactly what the e-Vision sends after TriggerMessage(MeterValues) with no car charging
+        res = await self.raw({"connectorId": 1, "transactionId": None, "meterValue": [{
+            "timestamp": iso(datetime.now(timezone.utc)), "sampledValue": [
+                {"value": "0", "context": "Sample.Periodic", "measurand": "Energy.Active.Import.Register", "unit": "Wh", "location": "Outlet"},
+                {"value": "0", "context": "Sample.Periodic", "measurand": "Power.Active.Import", "unit": "W", "location": "Outlet"}]}]})
+        self.assertEqual(type(res).__name__, "CallResult")
+        self.assertEqual(self.meter["power_w"], 0)
+
+    async def test_a_malformed_reading_is_still_refused(self):
+        for bad in ({"connectorId": "1", "meterValue": []}, {"connectorId": 1}, {"connectorId": 1, "meterValue": "x"}):
+            res = await self.raw(bad)
+            self.assertEqual(type(res).__name__, "CallError", bad)
+        # junk entries inside an otherwise good frame are dropped, the rest applies
+        res = await self.raw({"connectorId": 1, "meterValue": [7, {"timestamp": iso(datetime.now(timezone.utc)),
+              "sampledValue": [5, {"value": 3, "measurand": "Power.Active.Import"}, {"value": "1500", "measurand": "Power.Active.Import", "unit": "W"}]}]})
+        self.assertEqual(type(res).__name__, "CallResult")
+        self.assertEqual(self.meter["power_w"], 1500)
+
     async def test_samples_apply_in_time_order_and_are_not_merged(self):
         now = datetime.now(timezone.utc)
         # Newest first in the message; per-phase power must not be summed across samples.
