@@ -8,7 +8,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from test_sim import SimTestCase  # noqa: E402  (also sets up sys.path)
 from app import build_web_app  # noqa: E402
-from widget import widget_state  # noqa: E402
+from widget import data_widget, widget_state  # noqa: E402
 
 NOW = datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc)
 
@@ -58,6 +58,28 @@ class TextTests(unittest.TestCase):
         self.assertEqual(w["goal"]["text"], "≈ 65 % · cíl 80 %")
 
 
+class DataWidgetTests(unittest.TestCase):
+    def test_charging_layout(self):
+        w = widget_state(charger("Charging", session={"energy_wh": 3456},
+                                 meter={"power_w": 2130, "current_a": {"L1": 9.6}, "voltage_v": {"L1": 229.0}}), {}, "cs", NOW)
+        d = data_widget(w, "https://yappr.cz/", "cs")
+        self.assertEqual(d["update_interval_sec"], 30)
+        self.assertEqual(d["buttons"][0]["url"], "https://yappr.cz/")
+        head = d["rows"][1]["cols"][0]
+        self.assertEqual((head["text"], head["icon"], head["bold"]), ("Nabíjí 2,1 kW", "bolt", True))
+        live = [c["text"] for c in d["rows"][3]["cols"] if c.get("type") != "v-separator"]
+        self.assertEqual(live, ["2,1 kW", "9,6 A", "229 V"])
+        for row in d["rows"]:                     # every cell is one the app knows
+            for col in row.get("cols", []):
+                self.assertTrue(set(col) <= {"text", "weight", "color", "size", "icon", "bold", "align", "type"}, col)
+
+    def test_idle_layout_refreshes_less_often(self):
+        d = data_widget(widget_state(charger("Available"), {}, "en", NOW), "http://charge.local:8080/", "en")
+        self.assertEqual(d["update_interval_sec"], 120)
+        self.assertEqual(d["rows"][1]["cols"][0]["text"], "Ready")
+        self.assertFalse(any(r.get("type") == "h-separator" for r in d["rows"]))
+
+
 class EndpointTests(SimTestCase):
     async def asyncSetUp(self):
         await super().asyncSetUp()
@@ -77,6 +99,13 @@ class EndpointTests(SimTestCase):
         self.assertTrue((await r.json())["ok"])
         self.assertEqual((await self.client.get("/api/widget?charger=nope")).status, 404)
         self.assertEqual((await self.client.get("/api/state")).status, 401)     # the rest still needs it
+
+    async def test_the_android_layout_points_at_the_address_the_phone_used(self):
+        r = await self.client.get("/api/widget/android", headers={"Host": "yappr.cz", "CF-Visitor": '{"scheme":"https"}'})
+        self.assertEqual(r.status, 200)
+        d = await r.json()
+        self.assertEqual(d["buttons"][0]["url"], "https://yappr.cz/")
+        self.assertIn("rows", d)
 
 if __name__ == "__main__":
     unittest.main()

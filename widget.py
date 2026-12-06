@@ -167,3 +167,52 @@ def widget_state(c: dict, display: dict, lang: str = "cs", now: datetime | None 
                     else T["goal_kwh"].format(kwh=kwh(goal["add_wh"])) + f" · {round(pct)} %",
         }
     return out
+
+
+# -- Android: Data Widget (name.xoid.datawidget, free) ------------------------------------
+# It fetches a JSON layout: rows of cells (text, weight out of 12, color, size, icon, bold,
+# align), "h-separator" rows, buttons shown when tapped, and its own refresh interval.
+# Format: https://github.com/pa-pe/DataWidget#json-schema-documentation
+TONE_HEX = {"run": "#1E9E7E", "ok": "#1E9E7E", "idle": "#8A8A8A", "warn": "#E08A00", "bad": "#E5483D"}
+MUTED_HEX = "#8A8A8A"
+
+
+def _icon(w: dict) -> str:
+    """A Material icon from those the app is documented to include."""
+    if not w["online"] or w["status"] == "Faulted":
+        return "error"
+    if w["head"].startswith(("Auto si nebere", "Car isn't")):
+        return "battery_full"
+    return {"run": "bolt", "warn": "pause", "bad": "warning"}.get(w["tone"]) or \
+        ("schedule" if w["sub"] and w["tone"] == "idle" and w["status"] != "Available" else
+         "check" if w["status"] == "Finishing" else "power" if w["status"] != "Available" else "home")
+
+
+def data_widget(w: dict, page_url: str, lang: str = "cs") -> dict:
+    """w: widget_state(). The layout for Data Widget."""
+    color = TONE_HEX.get(w["tone"], MUTED_HEX)
+    rows = [
+        {"cols": [{"text": "Nabíječka" if lang == "cs" else "Charger", "weight": "8", "color": MUTED_HEX, "size": "-1"},
+                  {"text": w["time"], "weight": "4", "align": "right", "color": MUTED_HEX, "size": "-1"}]},
+        {"cols": [{"text": w["head"], "weight": "12", "bold": True, "size": "+4", "color": color, "icon": _icon(w)}]},
+    ]
+    if w["sub"]:
+        rows.append({"cols": [{"text": w["sub"], "weight": "12", "color": MUTED_HEX}]})
+    live = [x for x in w["live"].split(" · ") if x] if w["live"] else []
+    if live:
+        rows.append({"type": "h-separator", "color": "#666666"})
+        cols = []
+        for i, part in enumerate(live):
+            if i:
+                cols.append({"type": "v-separator", "color": "#666666"})
+            cols.append({"text": part, "weight": str(12 // len(live)), "align": "center", "bold": True, "size": "+1"})
+        rows.append({"cols": cols})
+    info = [x for x in (w["session"], (w["goal"] or {}).get("text")) if x]
+    if info:
+        rows.append({"cols": [{"text": " · ".join(info), "weight": "12", "color": MUTED_HEX, "size": "-1"}]})
+    return {
+        # while charging the numbers change: every 30 s; otherwise every 2 minutes
+        "update_interval_sec": 30 if live else 120,
+        "buttons": [{"text": "Otevřít nabíječku" if lang == "cs" else "Open the charger", "url": page_url, "color": "#1E9E7E"}],
+        "rows": rows,
+    }

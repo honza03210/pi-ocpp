@@ -220,8 +220,12 @@ with the texts ready to show (no names, cards, notification addresses or setting
   on the iPhone, copy it all into a new Scriptable script, and add a Scriptable widget that
   runs it. The default address in the script is `https://yappr.cz/api/widget`; another one
   goes in the widget's *Parameter*.
-- **Android:** [KWGT](https://play.google.com/store/apps/details?id=org.kustom.widget) (free):
-  build it in the editor as described in [docs/widget-android-kwgt.md](docs/widget-android-kwgt.md).
+- **Android:** [Data Widget](https://play.google.com/store/apps/details?id=name.xoid.datawidget)
+  (free): add its widget and enter `https://<your address>/api/widget/android`. That address
+  returns the layout ready made ([its format](https://github.com/pa-pe/DataWidget#json-schema-documentation));
+  it refreshes every 30 s while charging, every 2 minutes otherwise. Or build one in
+  [KWGT](https://play.google.com/store/apps/details?id=org.kustom.widget) as described in
+  [docs/widget-android-kwgt.md](docs/widget-android-kwgt.md).
 
 Both refresh on the phone's schedule (several minutes), and a tap opens the page.
 

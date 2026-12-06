@@ -842,7 +842,7 @@ def build_web_app(cs: CentralSystem) -> web.Application:
     async def auth(request, handler):
         # The icons and the app manifest carry nothing private, and a phone fetches
         # them without the login when the page is added to the home screen.
-        if request.method == "GET" and (request.path in PUBLIC_FILES or request.path == "/api/widget"):
+        if request.method == "GET" and (request.path in PUBLIC_FILES or request.path in ("/api/widget", "/api/widget/android")):
             return await handler(request)
         ip = client_ip(request)
         wait = guard.locked_for(ip)
@@ -939,8 +939,16 @@ def build_web_app(cs: CentralSystem) -> web.Application:
         if c is None:
             return web.json_response({"ok": False, "error": "no such charger" if want else "no charger yet"},
                                      status=404, headers=headers)
-        return web.json_response(widget_mod.widget_state(c.to_dict(), await cs.get_display(),
-                                                         lang if lang in ("cs", "en") else "cs"), headers=headers)
+        lang = lang if lang in ("cs", "en") else "cs"
+        w = widget_mod.widget_state(c.to_dict(), await cs.get_display(), lang)
+        if request.path.endswith("/android"):
+            # The page's address as the phone sees it (behind the tunnel: https, its host name).
+            proto = "https" if "https" in request.headers.get("CF-Visitor", "") else \
+                request.headers.get("X-Forwarded-Proto", request.scheme)
+            host = request.headers.get("Host", "")
+            page = f"{proto}://{host}/" if HOST_NAME.match(host.rsplit(":", 1)[0] if not host.startswith("[") else host.split("]")[0] + "]") else "/"
+            return web.json_response(widget_mod.data_widget(w, page, lang), headers=headers)
+        return web.json_response(w, headers=headers)
 
     async def public_file(request):
         name, kind = PUBLIC_FILES[request.path]
@@ -1269,6 +1277,7 @@ def build_web_app(cs: CentralSystem) -> web.Application:
         r.add_get(path, public_file)
     r.add_get("/api/state", state)
     r.add_get("/api/widget", widget)
+    r.add_get("/api/widget/android", widget)     # the layout for Data Widget (Android)
     r.add_post("/api/safety/dismiss", dismiss)
     r.add_post("/api/display", save_display)
     r.add_get("/api/accounts", accounts)
