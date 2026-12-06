@@ -210,6 +210,21 @@ reports a failure.
 A session that's already running keeps going if the Pi crashes. The charger reports
 the meter data once the Pi is back.
 
+## Home-screen widgets
+
+`GET /api/widget` answers **without the login**: the charger's state and live values only,
+with the texts ready to show (no names, cards, notification addresses or settings). Add
+`?lang=en` for English, `?charger=<id>` with more than one charger.
+
+- **iOS:** [Scriptable](https://scriptable.app) (free). Open `https://<your address>/widget/scriptable.js`
+  on the iPhone, copy it all into a new Scriptable script, and add a Scriptable widget that
+  runs it. The default address in the script is `https://yappr.cz/api/widget`; another one
+  goes in the widget's *Parameter*.
+- **Android:** [KWGT](https://play.google.com/store/apps/details?id=org.kustom.widget) (free):
+  build it in the editor as described in [docs/widget-android-kwgt.md](docs/widget-android-kwgt.md).
+
+Both refresh on the phone's schedule (several minutes), and a tap opens the page.
+
 ## Phone notifications
 
 **More → Notifications** sends short messages to your phone through

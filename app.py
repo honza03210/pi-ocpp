@@ -40,6 +40,7 @@ from websockets.exceptions import ConnectionClosed
 from chargepoint import Charger, CommandError, clock_trusted, spawn, utcnow
 from store import AsyncStore, Store
 import notify as notify_mod
+import widget as widget_mod
 import csv
 import io
 from accounts import Logins, check_name, check_password, hash_password
@@ -817,6 +818,8 @@ PUBLIC_FILES = {
     "/icon-512.png": ("icon-512.png", "image/png"),
     "/icon-maskable.png": ("icon-maskable.png", "image/png"),
     "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
+    # the iOS widget script, to open on the phone and copy into Scriptable
+    "/widget/scriptable.js": ("widget-scriptable.js", "text/plain; charset=utf-8"),
 }
 
 
@@ -839,7 +842,7 @@ def build_web_app(cs: CentralSystem) -> web.Application:
     async def auth(request, handler):
         # The icons and the app manifest carry nothing private, and a phone fetches
         # them without the login when the page is added to the home screen.
-        if request.method == "GET" and request.path in PUBLIC_FILES:
+        if request.method == "GET" and (request.path in PUBLIC_FILES or request.path == "/api/widget"):
             return await handler(request)
         ip = client_ip(request)
         wait = guard.locked_for(ip)
@@ -924,6 +927,20 @@ def build_web_app(cs: CentralSystem) -> web.Application:
             return web.Response(status=304, headers={"ETag": etag})
         return web.Response(body=body, content_type="text/html", charset="utf-8",
                             headers={"Content-Encoding": "gzip", "Cache-Control": "no-cache", "ETag": etag, "Vary": "Accept-Encoding"})
+
+    async def widget(request):
+        """For phone home-screen widgets, without the login: the charger's state and live
+        values only (see widget.py). ?lang=cs|en, ?charger=<id> with more than one."""
+        chargers = sorted(cs.chargers.values(), key=lambda c: c.id)
+        want = request.query.get("charger")
+        c = next((x for x in chargers if x.id == want), None) if want else (chargers[0] if chargers else None)
+        headers = {"Cache-Control": "no-store", "Access-Control-Allow-Origin": "*"}
+        lang = request.query.get("lang", cfg.notify_lang)
+        if c is None:
+            return web.json_response({"ok": False, "error": "no such charger" if want else "no charger yet"},
+                                     status=404, headers=headers)
+        return web.json_response(widget_mod.widget_state(c.to_dict(), await cs.get_display(),
+                                                         lang if lang in ("cs", "en") else "cs"), headers=headers)
 
     async def public_file(request):
         name, kind = PUBLIC_FILES[request.path]
@@ -1251,6 +1268,7 @@ def build_web_app(cs: CentralSystem) -> web.Application:
     for path in PUBLIC_FILES:
         r.add_get(path, public_file)
     r.add_get("/api/state", state)
+    r.add_get("/api/widget", widget)
     r.add_post("/api/safety/dismiss", dismiss)
     r.add_post("/api/display", save_display)
     r.add_get("/api/accounts", accounts)
