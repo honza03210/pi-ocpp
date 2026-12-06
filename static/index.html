@@ -940,6 +940,9 @@ const CS = {
   "Remove": "Odebrat", "Phones signed in with it lose access at once.": "Telefony přihlášené tímto účtem okamžitě ztratí přístup.",
   "Account {name} removed": "Účet {name} odebrán",
   // critique round 1
+  "Not saved yet: press Save, or the address is lost.": "Zatím neuloženo: stiskněte Uložit, jinak se adresa ztratí.",
+  "Discard the changes?": "Zahodit změny?", "Discard": "Zahodit",
+  "The notification settings you changed aren't saved.": "Změněné nastavení upozornění není uložené.",
   "The charger isn't responding": "Nabíječka se neozývá",
   "Unplug the car and plug it in again. If that doesn't help, restart the charger.": "Odpojte auto a znovu ho zapojte. Když to nepomůže, restartujte nabíječku.",
   "Keep charging, end the goal": "Nabíjet dál, bez cíle", "Resume charging": "Pokračovat v nabíjení",
@@ -2744,10 +2747,13 @@ function notifySummary() {
   const pi = state.failsafe.health.configured ? t(" An uptime monitor watches the Pi.") : "";
   return phone + pi + (n.last_error ? ` <span class="form-error">${t("Last one failed: {err}", {err: esc(n.last_error)})}</span>` : "");
 }
-let ntfDraft = null;
+let ntfDraft = null, ntfSaved = "";
+// Anything typed or generated in the dialog stays only in the dialog until Save.
+const ntfDirty = () => ntfDraft && JSON.stringify(ntfDraft) !== ntfSaved;
 function openNotify() {
   const n = state.notify || {};
   ntfDraft = {url: n.url || "", events: [...(n.events || NTF_EVENTS.map(e => e[0]))], healthcheck_url: n.healthcheck_url || ""};
+  ntfSaved = JSON.stringify(ntfDraft);
   renderNotify();
   $("#ntf-dlg").showModal();
 }
@@ -2776,19 +2782,29 @@ function renderNotify(error = "") {
       <input type="text" inputmode="url" autocomplete="off" spellcheck="false" data-n="healthcheck_url" value="${esc(d.healthcheck_url)}" placeholder="https://hc-ping.com/…" aria-label="${t("Uptime monitor address")}" ${n.env_healthcheck ? "disabled" : ""}>
     </fieldset>
     <p class="form-error" role="alert" ${error ? "" : "hidden"}>${esc(error)}</p>
+    <p class="draft warn" id="ntf-unsaved" aria-live="polite" ${ntfDirty() ? "" : "hidden"}>${t("Not saved yet: press Save, or the address is lost.")}</p>
     <div class="row-actions" style="margin-top:16px"><button class="primary" type="submit">${t("Save")}</button><button type="button" data-cancel>${t("Cancel")}</button></div>`;
 }
+const ntfMarkDirty = () => { const el = $("#ntf-unsaved"); if (el) el.hidden = !ntfDirty(); };
+async function ntfClose() {
+  if (ntfDirty() && !await ask({title: t("Discard the changes?"), action: t("Discard"),
+      text: t("The notification settings you changed aren't saved.")})) return;
+  ntfDraft = null; $("#ntf-dlg").close();
+}
+// Esc asks too, instead of silently dropping a generated address.
+$("#ntf-dlg").addEventListener("cancel", e => { if (ntfDirty()) { e.preventDefault(); ntfClose(); } });
 $("#ntf-form").addEventListener("input", e => {
   const el = e.target, d = ntfDraft;
   if (el.dataset.n) {
     d[el.dataset.n] = el.value.trim();
     if (el.dataset.n === "url") $("#ntf-form [data-test]").disabled = !d.url;
   } else if (el.dataset.ev) d.events = NTF_EVENTS.map(x => x[0]).filter(k => k === el.dataset.ev ? el.checked : d.events.includes(k));
+  ntfMarkDirty();
 });
 $("#ntf-form").addEventListener("click", async e => {
   const b = e.target.closest("button");
   if (!b) return;
-  if (b.dataset.cancel != null) return $("#ntf-dlg").close();
+  if (b.dataset.cancel != null) return ntfClose();
   if (b.dataset.random != null) { ntfDraft.url = randomTopic(); renderNotify(); return $("#ntf-form [data-test]").focus(); }
   if (b.dataset.test != null) {
     b.disabled = true;
@@ -2803,6 +2819,7 @@ $("#ntf-form").addEventListener("submit", async e => {
   btn.disabled = true;
   try {
     await api("/api/notify", ntfDraft);
+    ntfDraft = null;
     $("#ntf-dlg").close();
     toast(t("Notifications saved"));
     poll();
@@ -2868,7 +2885,8 @@ $("#log-copy").addEventListener("click", async () => {
 document.querySelectorAll("dialog").forEach(d => d.addEventListener("close", () => {
   if ($("#toasts").parentElement === d) document.body.append($("#toasts"));
 }));
-document.querySelectorAll("dialog [data-close]").forEach(b => b.addEventListener("click", () => b.closest("dialog").close()));
+document.querySelectorAll("dialog [data-close]").forEach(b => b.addEventListener("click", () =>
+  b.closest("dialog").id === "ntf-dlg" ? ntfClose() : b.closest("dialog").close()));
 $("#log-dlg").addEventListener("close", () => { logFor = null; logEvents = []; logOpen.clear(); });
 
 // The fixed texts of the page, and the switch to the other language.
@@ -2893,7 +2911,7 @@ $("#lang").addEventListener("click", () => {
   if ($("#cfg-dlg").open && cfgKeys.length) renderConfig();
   if ($("#log-dlg").open) { logEvents = []; loadLog(); }
   if ($("#tar-dlg").open) renderTariff();
-  if ($("#ntf-dlg").open) renderNotify();
+  if ($("#ntf-dlg").open && ntfDraft) renderNotify();
   if ($("#goal-dlg").open) renderGoalForm();
   if ($("#car-dlg").open) renderCar();
   if ($("#acc-dlg").open) renderAccounts();

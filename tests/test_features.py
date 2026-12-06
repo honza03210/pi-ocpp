@@ -233,6 +233,9 @@ class GoalTests(WebTestCase):
         res = await (await self.post(f"/api/chargers/{CID}/config/probe", {"keys": ["HeartbeatInterval", "NoSuchKey"]})).json()
         self.assertEqual([k["key"] for k in res["result"]["known"]], ["HeartbeatInterval"])
         self.assertEqual(res["result"]["unknown"], ["NoSuchKey"])
+        # it only reads, so it isn't listed under "who changed what"
+        activity = (await (await self.get("/api/activity")).json())["result"]
+        self.assertNotIn("config/probe", [x["action"] for x in activity])
         self.assertEqual((await self.post(f"/api/chargers/{CID}/config/probe", {"keys": ["x"] * 21})).status, 400)
         # the e-Vision rebooted on "ResetRetries": command-like names are refused before they're sent
         self.assertEqual((await self.post(f"/api/chargers/{CID}/config/probe", {"keys": ["ResetRetries"]})).status, 400)

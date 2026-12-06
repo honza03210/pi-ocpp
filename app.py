@@ -706,7 +706,8 @@ def build_web_app(cs: CentralSystem) -> web.Application:
             return web.json_response({"ok": False, "error": "POST must be application/json"}, status=415)
         request["user"] = user
         response = await handler(request)
-        if request.method == "POST" and response.status < 400 and request.path not in UNLOGGED:
+        if request.method == "POST" and response.status < 400 and request.path not in UNLOGGED \
+                and not request.path.endswith("/config/probe"):         # read-only: not a change
             await log_activity(request, user)
         return response
 

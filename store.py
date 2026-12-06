@@ -220,8 +220,9 @@ class Store:
         self._db.commit()
 
     def activity(self, limit: int = 100) -> list[dict]:
-        rows = self._db.execute("SELECT ts, user, charger_id, action, detail FROM activity ORDER BY id DESC LIMIT ?",
-                                (limit,))
+        # config/probe only reads the charger (it was logged before 2026-12-06): not a change
+        rows = self._db.execute("SELECT ts, user, charger_id, action, detail FROM activity "
+                                "WHERE action != 'config/probe' ORDER BY id DESC LIMIT ?", (limit,))
         return [dict(r) for r in rows]
 
     # -- accounts -------------------------------------------------------------------
