@@ -220,7 +220,8 @@ the meter data once the Pi is back.
 2. In the ntfy app, tap **+** and subscribe to that topic name.
 3. Press **Send a test**, then **Save**.
 
-What it sends: a session finished (energy, time, cost), the charger offline (within
+What it sends: a session finished (energy, time, cost), the car most likely full (it
+took no power for 3 minutes, once per session, with "session finished"), the charger offline (within
 2 minutes of it going away, and when it's back), a fault the charger reports, and a car that still isn't
 charging 10 minutes after the low rate starts or a pause ends. An ntfy server of your
 own works too: enter its address and topic instead.

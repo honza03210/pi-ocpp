@@ -1031,8 +1031,29 @@ class Charger(_ChargePoint):
         if not idle:
             self.idle_since.pop(connector_id, None)
         elif connector_id not in self.idle_since:
-            self.idle_since[connector_id] = utcnow()
+            self.idle_since[connector_id] = since = utcnow()
             log.info("%s: the car on connector %s isn't taking power (%s, %s W)", self.id, connector_id, status, power)
+            spawn(self._notify_full_later(connector_id, self.transactions[connector_id]["transaction_id"], since))
+
+    FULL_AFTER_S = 180.0    # the same 3 minutes after which the page says so
+    FULL_MIN_WH = 200       # it took some energy first: a car that never charged is "not charging"
+
+    async def _notify_full_later(self, connector_id: int, transaction_id: int, since: str) -> None:
+        """Still taking no power after FULL_AFTER_S: tell the phone the car is most likely
+        full. Once per session (a car tops up a little near full and stops again)."""
+        await asyncio.sleep(self.FULL_AFTER_S)
+        tx = self.transactions.get(connector_id)
+        if self.idle_since.get(connector_id) != since or tx is None or tx["transaction_id"] != transaction_id \
+                or tx.get("full_notified"):
+            return
+        wh = self._session_energy(tx, self.meter.get(connector_id, {}))
+        if wh is None or wh < self.FULL_MIN_WH:
+            return
+        tx["full_notified"] = True
+        lang = self.notifier.lang if self.notifier else "en"
+        start = parse_ts(tx.get("start"))
+        self._notify("full", time=notify_mod.clock(parse_ts(since)), kwh=notify_mod.number(wh / 1000, lang),
+                     dur=notify_mod.duration((parse_ts(since) - start).total_seconds()) if start else "?")
 
     STOP_WAIT_S = 20.0
 
@@ -1336,9 +1357,12 @@ class Charger(_ChargePoint):
             live = ts is None or datetime.now(timezone.utc) - ts <= LIVE_MAX_AGE
             got_energy = self._apply_sample(
                 m, pick(mv, "sampled_value", "sampledValue", default=[]) or [], live)
-            m["updated"] = (ts or datetime.now(timezone.utc)).isoformat(timespec="seconds")
+            at = ts or datetime.now(timezone.utc)
+            m["updated"] = at.isoformat(timespec="seconds")
             if got_energy:
-                m["energy_ts"] = m["updated"]   # when the register was read (session energy)
+                # When the register was read (session energy), to the millisecond: compared
+                # with the session's start, which can be in the same second.
+                m["energy_ts"] = at.isoformat(timespec="milliseconds")
 
     def _our_time(self, value) -> datetime | None:
         """A charger timestamp converted to our clock, using the measured offset of
@@ -1759,7 +1783,7 @@ class Charger(_ChargePoint):
             # connector's own readings when there is just one connector.
             meter = self.meter.get(cid) or (self.meter.get(0) if len(ids) == 1 else None) or {}
             tx = self.transactions.get(cid)
-            session = ({k: v for k, v in tx.items() if k not in ("last_wh", "split_saved", "sample_t")}
+            session = ({k: v for k, v in tx.items() if k not in ("last_wh", "split_saved", "sample_t", "full_notified")}
                        | {"energy_wh": self._session_energy(tx, meter),
                           "samples": self._samples_shown(tx["transaction_id"])}) if tx else None
             connectors.append({

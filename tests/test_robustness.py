@@ -435,7 +435,7 @@ class CarFullTests(SimTestCase):
         await asyncio.sleep(0.3)
         self.sim.box.status = "Charging"
         await self.sim.call(call.StartTransaction(connector_id=1, id_tag="t", meter_start=0,
-                                                  timestamp=datetime.now(timezone.utc).isoformat()))
+                                                  timestamp=(datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()))
         await self.status("Charging")
 
     async def status(self, st):
@@ -465,6 +465,32 @@ class CarFullTests(SimTestCase):
         self.assertIsNotNone(self.idle())
         await self.status("Charging")
         self.assertIsNone(self.idle())                # no reading yet: not idle
+
+    async def test_the_phone_hears_once_that_the_car_is_full(self):
+        sent = []
+        self.charger.notifier = mock.Mock(lang="cs")
+        self.charger._notify = lambda kind, **v: sent.append((kind, v))
+        self.charger.FULL_AFTER_S = 0.1
+        await self.sim.call(call.MeterValues(connector_id=1, meter_value=[{
+            "timestamp": datetime.now(timezone.utc).isoformat(), "sampledValue": [
+                {"measurand": "Energy.Active.Import.Register", "value": "5400", "unit": "Wh"},
+                {"measurand": "Power.Active.Import", "value": "2100", "unit": "W"}]}]))
+        await self.power(0)
+        await asyncio.sleep(0.3)
+        self.assertEqual([k for k, _ in sent], ["full"])
+        self.assertEqual(sent[0][1]["kwh"], "5,4")
+        await self.power(1500)                         # tops up a little, stops again
+        await self.power(0)
+        await asyncio.sleep(0.3)
+        self.assertEqual(len(sent), 1)
+
+    async def test_no_full_message_for_a_car_that_never_charged(self):
+        sent = []
+        self.charger._notify = lambda kind, **v: sent.append(kind)
+        self.charger.FULL_AFTER_S = 0.1
+        await self.power(0)
+        await asyncio.sleep(0.3)
+        self.assertEqual(sent, [])
 
     async def test_not_while_paused_or_after_the_session(self):
         await self.charger.set_limit(0)               # a pause takes power away, the car didn't refuse it

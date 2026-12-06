@@ -825,10 +825,10 @@ const CS = {
   "Couldn't change {key}": "{key} se nepodařilo změnit",
   // notifications
   "Notifications": "Upozornění", "Notifications…": "Upozornění…",
-  "Charging finished, with the energy and the cost": "Nabíjení skončilo, s energií a cenou",
   "The charger is offline (noticed within 2 minutes), and when it's back": "Nabíječka je offline (pozná do 2 minut), a když se vrátí",
   "The charger reports a fault": "Nabíječka hlásí poruchu",
   "The car isn't charging 10 minutes after the low rate starts or a pause ends": "Auto nenabíjí ani 10 minut po začátku nízkého tarifu nebo konci pauzy",
+  "Charging finished, with the energy and the cost, and when the car stops taking power (most likely full)": "Nabíjení skončilo (s energií a cenou) a když auto přestane brát proud (nejspíš je plné)",
   "Sent to ntfy topic {topic}.": "Posílají se do tématu ntfy {topic}.",
   "No phone notifications yet.": "Upozornění na telefon zatím nejsou nastavená.",
   " An uptime monitor watches the Pi.": " Pi hlídá služba pro sledování dostupnosti.",
@@ -2863,7 +2863,7 @@ $("#tar-form").addEventListener("submit", async e => {
 
 // ---- notifications dialog -----------------------------------------------------------
 const NTF_EVENTS = [
-  ["finished", "Charging finished, with the energy and the cost"],
+  ["finished", "Charging finished, with the energy and the cost, and when the car stops taking power (most likely full)"],
   ["offline", "The charger is offline (noticed within 2 minutes), and when it's back"],
   ["fault", "The charger reports a fault"],
   ["no_charge", "The car isn't charging 10 minutes after the low rate starts or a pause ends"],

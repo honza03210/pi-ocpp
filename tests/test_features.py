@@ -55,7 +55,7 @@ class WebTestCase(SimTestCase):
     async def meter(self, wh, power_w=3600):
         b = self.sim.box
         b.energy_wh = wh
-        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        now = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
         await self.sim.call(call.MeterValues(connector_id=1, transaction_id=b.tx_id, meter_value=[{
             "timestamp": now, "sampledValue": [
                 {"measurand": "Energy.Active.Import.Register", "value": str(wh), "unit": "Wh"},
