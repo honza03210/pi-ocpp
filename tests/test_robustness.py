@@ -403,18 +403,29 @@ class LoginGuardTests(unittest.TestCase):
         from app import LoginGuard
         g = LoginGuard()
         for i in range(LoginGuard.TRIES - 1):
-            self.assertFalse(g.failed("a", now=i))
-        self.assertTrue(g.failed("a", now=20))
+            self.assertFalse(g.failed("a", f"p{i}", now=i))
+        self.assertTrue(g.failed("a", "p last", now=20))
         self.assertGreater(g.locked_for("a", now=21), 0)
         self.assertEqual(g.locked_for("b", now=21), 0)
         self.assertEqual(g.locked_for("a", now=20 + LoginGuard.LOCK_S + 1), 0)
+
+    def test_the_same_wrong_password_again_is_not_another_try(self):
+        # a tab with an old saved password polls every 3 s
+        from app import LoginGuard
+        g = LoginGuard()
+        for i in range(50):
+            self.assertFalse(g.failed("a", "old", now=i * 3))
+        self.assertEqual(g.locked_for("a", now=151), 0)
+        for i in range(LoginGuard.TRIES - 2):
+            self.assertFalse(g.failed("a", f"guess{i}", now=160 + i))
+        self.assertTrue(g.failed("a", "one more", now=200))
 
     def test_old_failures_are_forgotten(self):
         from app import LoginGuard
         g = LoginGuard()
         for i in range(LoginGuard.TRIES - 1):
-            g.failed("a", now=i)
-        self.assertFalse(g.failed("a", now=LoginGuard.WINDOW_S + 100))
+            g.failed("a", f"p{i}", now=i)
+        self.assertFalse(g.failed("a", "p new", now=LoginGuard.WINDOW_S + 100))
 
     def test_the_tunnel_header_is_believed_only_from_this_machine(self):
         from app import client_ip

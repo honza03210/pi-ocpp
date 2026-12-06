@@ -294,14 +294,16 @@ UNLOGGED = {"/api/notify/test"}
 
 class LoginGuard:
     """Locks out an address after too many wrong passwords, so the login can't be guessed
-    by trying passwords forever (e.g. through a Cloudflare tunnel)."""
-    TRIES = 10              # wrong passwords allowed per address...
+    by trying passwords forever (e.g. through a Cloudflare tunnel). Only different wrong
+    passwords count: the page polls every 3 s, and a tab with an old saved password sends
+    the same wrong one again and again. That isn't guessing, and mustn't lock it out."""
+    TRIES = 10              # different wrong passwords allowed per address...
     WINDOW_S = 15 * 60      # ...within this time
     LOCK_S = 15 * 60        # then the address is locked out this long
     MAX_ADDRESSES = 10_000  # memory bound: oldest forgotten first
 
     def __init__(self):
-        self.fails: dict[str, list[float]] = {}
+        self.fails: dict[str, dict[str, float]] = {}   # address -> {attempt digest: when}
         self.locked: dict[str, float] = {}
 
     def locked_for(self, ip: str, now: float | None = None) -> float:
@@ -313,14 +315,16 @@ class LoginGuard:
             return 0.0
         return until - now
 
-    def failed(self, ip: str, now: float | None = None) -> bool:
-        """Count a wrong password; True if this one locks the address out."""
+    def failed(self, ip: str, attempt: str = "", now: float | None = None) -> bool:
+        """Count a wrong password (attempt: a digest of the name and password); True if
+        this one locks the address out."""
         now = time.monotonic() if now is None else now
-        times = [t for t in self.fails.pop(ip, []) if now - t < self.WINDOW_S] + [now]
-        if len(times) >= self.TRIES:
+        tries = {a: t for a, t in self.fails.pop(ip, {}).items() if now - t < self.WINDOW_S}
+        tries.setdefault(attempt or f"#{len(tries)}", now)   # the same one again isn't another try
+        if len(tries) >= self.TRIES:
             self.locked[ip] = now + self.LOCK_S
             return True
-        self.fails[ip] = times                        # re-inserted: most recent last
+        self.fails[ip] = tries                        # re-inserted: most recent last
         while len(self.fails) > self.MAX_ADDRESSES:
             self.fails.pop(next(iter(self.fails)))
         while len(self.locked) > self.MAX_ADDRESSES:
@@ -848,7 +852,9 @@ def build_web_app(cs: CentralSystem) -> web.Application:
         user = await login(creds)
         if user is None:
             if creds is not None:                       # no login at all is the browser asking first
-                if guard.failed(ip):
+                # Only a digest is kept, never the password tried.
+                attempt = hashlib.sha256(f"{creds[0]}\0{creds[1]}".encode()).hexdigest()[:16]
+                if guard.failed(ip, attempt):
                     log.warning("locked out %s for %d min after %d wrong passwords (last as %r)",
                                 ip, LoginGuard.LOCK_S // 60, LoginGuard.TRIES, creds[0][:40])
                     await cs.record(None, None, "login-locked", json.dumps({"ip": ip, "user": creds[0][:40]}))

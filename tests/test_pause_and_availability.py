@@ -166,13 +166,15 @@ class ApiTests(SimTestCase):
     async def test_wrong_passwords_lock_out_that_address(self):
         from unittest import mock
         from app import LoginGuard
-        wrong = {"Authorization": "Basic " + base64.b64encode(b"admin:nope").decode()}
+        wrong_n = lambda n: {"Authorization": "Basic " + base64.b64encode(f"admin:nope{n}".encode()).decode()}
         # behind the tunnel: the requests come from cloudflared on this machine
         visitor = lambda ip, h: {**h, "CF-Connecting-IP": ip}
         with mock.patch.object(LoginGuard, "TRIES", 3):
             self.assertEqual((await self.client.get("/api/state")).status, 401)       # no login: not counted
-            for _ in range(3):
-                self.assertEqual((await self.client.get("/api/state", headers=visitor("203.0.113.7", wrong))).status, 401)
+            for _ in range(5):                                                    # the same one again: no lockout
+                self.assertEqual((await self.client.get("/api/state", headers=visitor("203.0.113.7", wrong_n(0)))).status, 401)
+            for n in (1, 2):
+                self.assertEqual((await self.client.get("/api/state", headers=visitor("203.0.113.7", wrong_n(n)))).status, 401)
             r = await self.client.get("/api/state", headers=visitor("203.0.113.7", self.auth))
             self.assertEqual(r.status, 429)                                      # even with the right password
             self.assertIn("Retry-After", r.headers)
@@ -185,13 +187,13 @@ class ApiTests(SimTestCase):
     async def test_a_right_password_clears_the_count(self):
         from unittest import mock
         from app import LoginGuard
-        wrong = {"Authorization": "Basic " + base64.b64encode(b"admin:nope").decode()}
+        wrong = lambda n: {"Authorization": "Basic " + base64.b64encode(f"admin:nope{n}".encode()).decode()}
         with mock.patch.object(LoginGuard, "TRIES", 3):
-            for _ in range(2):
-                await self.client.get("/api/state", headers=wrong)
+            for n in range(2):
+                await self.client.get("/api/state", headers=wrong(n))
             self.assertEqual((await self.client.get("/api/state", headers=self.auth)).status, 200)
-            for _ in range(2):
-                await self.client.get("/api/state", headers=wrong)
+            for n in range(2):
+                await self.client.get("/api/state", headers=wrong(n))
             self.assertEqual((await self.client.get("/api/state", headers=self.auth)).status, 200)
 
     async def test_safety_suggestions_can_be_dismissed_for_every_device(self):
