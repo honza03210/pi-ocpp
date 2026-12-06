@@ -193,5 +193,73 @@ class ApiTests(NotifyTestCase):
         self.assertIn("403", (await r.json())["error"])
 
 
+class ReminderTests(NotifyTestCase):
+    """"Plug the car in" at set times, only when no car is plugged in; snoozed for days."""
+
+    async def remind_setup(self, **r):
+        await self.setup()
+        reminder = notify_mod.Reminder.from_dict({"on": True, "first": "22:00", "every": 30, "last": "23:00", **r})
+        await self.cs.set_notify(NotifySettings(self.url, notify_mod.EVENTS, "", reminder))
+        await eventually(lambda: self.charger.connectors.get(1, {}).get("status") == "Available", what="available")
+        self.client = TestClient(TestServer(build_web_app(self.cs)))
+        await self.client.start_server()
+        self.addAsyncCleanup(self.client.close)
+        self.auth = {"Authorization": "Basic " + base64.b64encode(b"admin:x").decode()}
+
+    def test_times(self):
+        r = notify_mod.Reminder(True, "22:00", 30, "23:00")
+        self.assertEqual([t.strftime("%H:%M") for t in r.times(datetime(2026, 12, 6).date())], ["22:00", "22:30", "23:00"])
+        past_midnight = notify_mod.Reminder(True, "23:30", 30, "00:30").times(datetime(2026, 12, 6).date())
+        self.assertEqual([t.strftime("%d %H:%M") for t in past_midnight], ["06 23:30", "07 00:00", "07 00:30"])
+        self.assertEqual(len(notify_mod.Reminder(True, "22:00", 0, "23:00").times(datetime(2026, 12, 6).date())), 1)
+        for bad in ({"first": "25:00"}, {"every": 7}, {"on": "yes"}, {"snooze_until": "tomorrow"}, []):
+            with self.assertRaises(ValueError, msg=bad):
+                notify_mod.Reminder.from_dict(bad)
+
+    async def test_sent_at_each_time_while_no_car_is_plugged_in(self):
+        await self.remind_setup()
+        sent = set()
+        self.assertFalse(await self.cs.remind(datetime(2026, 12, 6, 21, 59), sent))
+        self.assertTrue(await self.cs.remind(datetime(2026, 12, 6, 22, 0, 10), sent))
+        self.assertFalse(await self.cs.remind(datetime(2026, 12, 6, 22, 1), sent))       # once per time
+        self.assertFalse(await self.cs.remind(datetime(2026, 12, 6, 22, 40), sent))      # 22:30 missed by >5 min
+        self.assertEqual(self.titles(), ["Zapojte auto"])
+        self.assertEqual(self.got[0]["message"], "Auto není připojené k nabíječce.")
+
+    async def test_nothing_when_the_car_is_plugged_in_or_the_charger_is_offline(self):
+        await self.remind_setup()
+        self.sim.box.status = "Preparing"           # a car plugged in, not started yet
+        await self.sim.send_status()
+        await eventually(lambda: self.cs.car_plugged(), what="plugged in")
+        self.assertFalse(await self.cs.remind(datetime(2026, 12, 6, 22, 0), set()))
+        self.charger.online = False
+        self.assertIsNone(self.cs.car_plugged())
+        self.assertFalse(await self.cs.remind(datetime(2026, 12, 6, 22, 30), set()))
+        self.charger.online = True
+        self.assertEqual(self.got, [])
+
+    async def test_ignored_for_days(self):
+        await self.remind_setup()
+        r = await self.client.post("/api/notify/snooze", json={"days": 2}, headers=self.auth)
+        self.assertEqual(r.status, 200)
+        today = datetime.now().date()
+        self.assertEqual((await r.json())["result"]["reminder"]["snooze_until"], (today + timedelta(days=2)).isoformat())
+        at = lambda d: datetime.combine(today + timedelta(days=d), datetime.min.time()).replace(hour=22)
+        self.assertFalse(await self.cs.remind(at(0), set()))     # tonight
+        self.assertFalse(await self.cs.remind(at(1), set()))     # tomorrow
+        self.assertTrue(await self.cs.remind(at(2), set()))      # then again
+        await self.client.post("/api/notify/snooze", json={"days": 0}, headers=self.auth)
+        self.assertTrue(await self.cs.remind(at(0), set()))
+        self.assertEqual((await self.client.post("/api/notify/snooze", json={"days": 99}, headers=self.auth)).status, 400)
+        # kept when the dialog saves the rest of the settings
+        state = await (await self.client.get("/api/state", headers=self.auth)).json()
+        self.assertTrue(state["notify"]["reminder"]["on"])
+
+    async def test_off_by_default_and_needs_an_address(self):
+        await self.setup()
+        self.assertFalse(await self.cs.remind(datetime(2026, 12, 6, 22, 0), set()))
+        self.assertEqual(self.got, [])
+
+
 if __name__ == "__main__":
     unittest.main()

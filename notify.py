@@ -13,8 +13,9 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass
-from datetime import datetime
+import re
+from dataclasses import dataclass, field
+from datetime import date, datetime, time as dtime, timedelta
 from urllib.parse import urlsplit, urlunsplit
 
 import aiohttp
@@ -25,6 +26,60 @@ KEY = "notify"                 # settings key in the database
 EVENTS = ("finished", "offline", "fault", "no_charge")
 NO_CHARGE_AFTER_S = 600.0      # after a pause ends: how long the car may take to start drawing
 OFFLINE_AFTER_S = 300.0        # how long a charger may be away before "offline"
+REMINDER_LATE_S = 300.0        # a reminder missed by more (e.g. the Pi was off) is skipped
+MAX_REMINDERS = 12
+HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+@dataclass(frozen=True)
+class Reminder:
+    """"Plug the car in": sent at first, then every few minutes until last, on evenings
+    when no car is plugged in. Snoozed through the day before snooze_until (local date)."""
+    on: bool = False
+    first: str = "22:00"
+    every: int = 30                 # minutes between reminders; 0 = only once
+    last: str = "23:30"
+    snooze_until: str = ""          # "YYYY-MM-DD": no reminders on evenings before this day
+
+    @classmethod
+    def from_dict(cls, d) -> "Reminder":
+        if d is None:
+            return cls()
+        if not isinstance(d, dict):
+            raise ValueError("reminder must be an object")
+        on, first, last = d.get("on", False), d.get("first", "22:00"), d.get("last", d.get("first", "22:00"))
+        every, snooze = d.get("every", 30), d.get("snooze_until", "") or ""
+        if not isinstance(on, bool):
+            raise ValueError("reminder.on must be true or false")
+        if not all(isinstance(x, str) and HHMM.match(x) for x in (first, last)):
+            raise ValueError("reminder.first and reminder.last must be times like 22:00")
+        if isinstance(every, bool) or every not in (0, 10, 15, 20, 30, 45, 60, 90, 120):
+            raise ValueError("reminder.every must be 0, 10, 15, 20, 30, 45, 60, 90 or 120 (minutes)")
+        if snooze:
+            try:
+                date.fromisoformat(snooze)
+            except (TypeError, ValueError):
+                raise ValueError("reminder.snooze_until must be a date like 2026-12-24") from None
+        return cls(on, first, every, last, snooze)
+
+    def to_dict(self) -> dict:
+        return {"on": self.on, "first": self.first, "every": self.every, "last": self.last,
+                "snooze_until": self.snooze_until}
+
+    def times(self, evening: date) -> list[datetime]:
+        """The local times of one evening's reminders. A last time before the first one
+        is after midnight (22:00 to 00:30)."""
+        at = lambda d, hhmm: datetime.combine(d, dtime(*map(int, hhmm.split(":"))))
+        start, end = at(evening, self.first), at(evening, self.last)
+        if end < start:
+            end += timedelta(days=1)
+        out = [start]
+        while self.every and len(out) < MAX_REMINDERS and out[-1] + timedelta(minutes=self.every) <= end:
+            out.append(out[-1] + timedelta(minutes=self.every))
+        return out
+
+    def snoozed(self, evening: date) -> bool:
+        return bool(self.snooze_until) and evening < date.fromisoformat(self.snooze_until)
 
 
 def _url(value, name, required=False) -> str:
@@ -55,6 +110,7 @@ class NotifySettings:
     url: str = ""                                   # the ntfy topic address
     events: tuple[str, ...] = EVENTS                # which messages to send
     healthcheck_url: str = ""                       # uptime monitor (if not in HEALTHCHECK_URL)
+    reminder: Reminder = field(default_factory=Reminder)   # "plug the car in"
 
     @classmethod
     def from_dict(cls, d: dict) -> "NotifySettings":
@@ -66,7 +122,8 @@ class NotifySettings:
         events = d.get("events", list(EVENTS))
         if not isinstance(events, list) or any(e not in EVENTS for e in events):
             raise ValueError(f"events must be a list of: {', '.join(EVENTS)}")
-        return cls(url, tuple(e for e in EVENTS if e in events), _url(d.get("healthcheck_url"), "healthcheck_url"))
+        return cls(url, tuple(e for e in EVENTS if e in events), _url(d.get("healthcheck_url"), "healthcheck_url"),
+                   Reminder.from_dict(d.get("reminder")))
 
     @classmethod
     def load(cls, raw: str | None) -> "NotifySettings":
@@ -76,7 +133,8 @@ class NotifySettings:
             return cls()
 
     def to_dict(self) -> dict:
-        return {"url": self.url, "events": list(self.events), "healthcheck_url": self.healthcheck_url}
+        return {"url": self.url, "events": list(self.events), "healthcheck_url": self.healthcheck_url,
+                "reminder": self.reminder.to_dict()}
 
     def dumps(self) -> str:
         return json.dumps(self.to_dict())
@@ -95,6 +153,9 @@ TEXT = {
         "why_tariff": "začal nízký tarif",
         "why_pause": "pauza skončila",
         "test": ("Zkouška", "Upozornění z nabíječky fungují."),
+        "plug": ("Zapojte auto", "Auto není připojené k nabíječce{cid}.{low}"),
+        "plug_low": " Nízký tarif začíná v {time}.",
+        "plug_low_now": " Teď běží nízký tarif.",
     },
     "en": {
         "finished": ("Charging finished", "{cid}: {kwh} kWh in {dur}{cost}."),
@@ -107,10 +168,14 @@ TEXT = {
         "why_tariff": "the low rate began",
         "why_pause": "the pause ended",
         "test": ("Test", "Charger notifications work."),
+        "plug": ("Plug the car in", "The car isn't plugged in to the charger{cid}.{low}"),
+        "plug_low": " The low rate starts at {time}.",
+        "plug_low_now": " The low rate is on now.",
     },
 }
 TAGS = {"finished": ["white_check_mark"], "goal": ["white_check_mark"], "offline": ["warning"], "online": ["electric_plug"],
-        "fault": ["rotating_light"], "no_charge": ["warning"], "no_charge_start": ["warning"], "test": ["bell"]}
+        "fault": ["rotating_light"], "no_charge": ["warning"], "no_charge_start": ["warning"], "test": ["bell"],
+        "plug": ["electric_plug"]}
 PRIORITY = {"offline": 4, "fault": 4, "no_charge": 4, "no_charge_start": 4}
 EVENT_OF = {"online": "offline", "no_charge_start": "no_charge", "goal": "finished"}   # sent when that event is on
 
@@ -141,6 +206,8 @@ class Notifier:
         self.last_error: str | None = None
 
     def wants(self, kind: str) -> bool:
+        if kind == "plug":
+            return bool(self.settings.url) and self.settings.reminder.on
         return bool(self.settings.url) and EVENT_OF.get(kind, kind) in self.settings.events
 
     def text(self, kind: str, **values) -> tuple[str, str]:

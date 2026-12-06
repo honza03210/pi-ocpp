@@ -9,6 +9,7 @@ All settings come from environment variables (see deploy/ocpp-server.env.example
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import base64
 import binascii
 import gzip
@@ -444,6 +445,73 @@ class CentralSystem:
                 log.error("could not prune old history: %s", e)
             await asyncio.sleep(24 * 3600)
 
+    def car_plugged(self) -> bool | None:
+        """Is a car plugged in? None when no charger can tell (offline, faulted)."""
+        known = False
+        for cp in self.chargers.values():
+            if not cp.online:
+                continue
+            if cp.transactions:
+                return True
+            for cid in cp.connector_ids():
+                status = cp.connectors.get(cid, {}).get("status")
+                if status in ("Preparing", "Charging", "SuspendedEV", "SuspendedEVSE", "Finishing"):
+                    return True
+                if status == "Available":
+                    known = True
+        return False if known else None
+
+    def plug_text(self) -> dict:
+        """The values for the "plug the car in" message."""
+        lang = self.notifier.lang
+        names = [cp.id for cp in self.chargers.values() if cp.online]
+        low = ""
+        period = self.tariff.now() if self._tariff_loaded else None
+        if period:
+            key = "plug_low_now" if period["cheap"] else "plug_low"
+            low = notify_mod.TEXT[lang][key].format(time=notify_mod.clock(period["until"]))
+        return {"cid": f" {names[0]}" if len(self.chargers) > 1 and names else "", "low": low}
+
+    async def reminder_loop(self) -> None:
+        """Remind to plug the car in at the times set in Notifications (Pi's local time)."""
+        sent: set[datetime] = set()
+        while True:
+            try:
+                await self.remind(datetime.now(), sent)
+            except Exception as e:      # never let a reminder stop the loop
+                log.warning("plug-in reminder: %s", e)
+            await asyncio.sleep(20)
+
+    async def remind(self, now: datetime, sent: set) -> bool:
+        """Send a reminder that's due now (local naive time). True if one was sent."""
+        r = self.notifier.settings.reminder
+        if not self.notifier.wants("plug"):
+            return False
+        due = None
+        for evening in (now.date() - timedelta(days=1), now.date()):
+            for at in r.times(evening):
+                if at <= now < at + timedelta(seconds=notify_mod.REMINDER_LATE_S) and at not in sent:
+                    due = (evening, at)
+        if due is None:
+            return False
+        evening, at = due
+        sent.add(at)
+        for old in [x for x in sent if x < now - timedelta(days=2)]:
+            sent.discard(old)
+        if r.snoozed(evening) or self.car_plugged() is not False:
+            return False
+        await self.get_tariff()
+        await self.notifier.event("plug", **self.plug_text())
+        return True
+
+    async def snooze_reminders(self, days: int) -> NotifySettings:
+        """No reminders for `days` evenings, starting tonight (0: remind again)."""
+        n = self.notifier.settings
+        until = (datetime.now().date() + timedelta(days=days)).isoformat() if days else ""
+        new = dataclasses.replace(n, reminder=dataclasses.replace(n.reminder, snooze_until=until))
+        await self.set_notify(new)
+        return new
+
     async def load_notify(self) -> None:
         try:
             self.notifier.settings = NotifySettings.load(await self.store.get_setting(notify_mod.KEY))
@@ -847,6 +915,19 @@ def build_web_app(cs: CentralSystem) -> web.Application:
             return web.json_response({"ok": False, "error": f"could not save: {e}"}, status=500)
         return web.json_response({"ok": True, "result": n.to_dict()})
 
+    async def snooze_notify(request):
+        try:
+            days = (await request.json()).get("days")
+            if isinstance(days, bool) or days not in range(0, 31):
+                raise ValueError
+        except (ValueError, AttributeError):
+            return web.json_response({"ok": False, "error": "bad request: days must be 0-30"}, status=400)
+        try:
+            n = await cs.snooze_reminders(days)
+        except sqlite3.Error as e:
+            return web.json_response({"ok": False, "error": f"could not save: {e}"}, status=500)
+        return web.json_response({"ok": True, "result": n.to_dict()})
+
     async def test_notify(request):
         try:
             body = await request.json()
@@ -1088,6 +1169,7 @@ def build_web_app(cs: CentralSystem) -> web.Application:
     r.add_post("/api/tariff", save_tariff)
     r.add_post("/api/notify", save_notify)
     r.add_post("/api/notify/test", test_notify)
+    r.add_post("/api/notify/snooze", snooze_notify)
     r.add_get("/api/chargers/{cid}/log", charger_log)
     r.add_post("/api/chargers/{cid}/start", command(lambda cp, b: cp.remote_start(connector(b))))
     r.add_post("/api/chargers/{cid}/stop", command(lambda cp, b: cp.remote_stop(connector(b))))
@@ -1190,6 +1272,7 @@ async def main() -> None:
     await cs.load_notify()
     spawn(cs.health_loop())
     spawn(cs.upkeep_loop())
+    spawn(cs.reminder_loop())
     sd_notify("READY=1")
 
     async def watchdog_loop():

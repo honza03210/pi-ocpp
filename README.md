@@ -222,6 +222,13 @@ minutes (and when it's back), a fault the charger reports, and a car that still 
 charging 10 minutes after the low rate starts or a pause ends. An ntfy server of your
 own works too: enter its address and topic instead.
 
+**Plug-in reminder** (optional): at set times in the evening, for example 22:00 and then
+every 30 minutes until 23:30, a message if no car is plugged in. A reminder is skipped as
+soon as a car is plugged in, while the charger is offline, or if it's more than 5 minutes
+late (the Pi was off). **Ignore for** tonight, 2, 3 or 7 days turns them off at once,
+without Save, and they come back by themselves. One topic serves the whole household:
+everyone subscribes to it.
+
 A Pi that is down can't send anything, so for that an outside uptime monitor watches
 it: create a check at [healthchecks.io](https://healthchecks.io) (period 1 minute,
 grace 5 minutes), paste its ping address in the same dialog, and let healthchecks.io

@@ -233,6 +233,9 @@
   input[type=time]:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
   input[type=time]::-webkit-calendar-picker-indicator:focus { outline: none; }
   input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--accent); margin: 0; }
+  .rem-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; margin-top: 6px; }
+  .rem-grid label.f { display: grid; gap: 4px; font-weight: 550; font-size: 14px; }
+  .rem-snooze { display: grid; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); justify-items: start; }
   .switch { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
   #cfg-filter { margin-bottom: 10px; }
   .cfg td:first-child { word-break: break-word; }
@@ -501,6 +504,7 @@ const PLURALS = {
   "check passes": [["check passes", "checks pass"], ["kontrola v pořádku", "kontroly v pořádku", "kontrol v pořádku"]],
   message: [["message", "messages"], ["zpráva", "zprávy", "zpráv"]],
   amp: [["amp", "amps"], ["ampér", "ampéry", "ampérů"]],
+  day: [["day", "days"], ["den", "dny", "dní"]],
 };
 function tn(n, word) {
   const [en, cs] = PLURALS[word];
@@ -940,6 +944,17 @@ const CS = {
   "Remove": "Odebrat", "Phones signed in with it lose access at once.": "Telefony přihlášené tímto účtem okamžitě ztratí přístup.",
   "Account {name} removed": "Účet {name} odebrán",
   // critique round 1
+  "Remind me to plug the car in": "Připomenout zapojení auta", "When no car is plugged in in the evening": "Když večer není auto zapojené",
+  "First": "Poprvé", "Then": "Opakovat", "Last": "Naposledy", "only once": "jen jednou", "15 min later": "po 15 min",
+  "30 min later": "po 30 min", "1 h later": "po 1 h",
+  "At {times}, each time only if no car is plugged in.": "V {times}, pokaždé jen když auto není zapojené.",
+  "Needs the ntfy address above.": "Potřebuje adresu ntfy výše.",
+  "Ignored: reminders again from {day}.": "Ignorováno: připomínky zase od {day}.", "Remind again from tonight": "Připomínat už od dneška",
+  "Away, or the car is elsewhere? Ignore the reminders for:": "Jste pryč nebo je auto jinde? Ignorovat připomínky na:",
+  "Ignore the reminders for": "Ignorovat připomínky na", "tonight": "dnešek",
+  "Reminders ignored, again from {day}.": "Připomínky vypnuté, zase od {day}.", "Reminders are back from tonight.": "Připomínky platí znovu od dneška.",
+  "Couldn't change it: {err}": "Nepodařilo se to změnit: {err}",
+  "reminders ignored, again from {day}": "připomínky vypnuté, zase od {day}", "plug-in reminder from {time}": "připomínka zapojení od {time}",
   "Not saved yet: press Save, or the address is lost.": "Zatím neuloženo: stiskněte Uložit, jinak se adresa ztratí.",
   "Discard the changes?": "Zahodit změny?", "Discard": "Zahodit",
   "The notification settings you changed aren't saved.": "Změněné nastavení upozornění není uložené.",
@@ -2344,7 +2359,9 @@ function renderSettings() {
                t("morning at {time}", {time: fmtClock(morningTime())})].filter(Boolean).join(" · ");
   const tar = T ? T.windows.map(w => `${w.start}–${w.end}` + (fmtDays(w.days) ? ` ${fmtDays(w.days)}` : "")).join(", ") + (T.auto ? " · " + t("low rate only") : "")
     : t("not set");
-  const ntf = n.url ? t("to ntfy topic {topic}", {topic: esc(ntfTopic(n.url))}) : t("off");
+  const rem = n.url && n.reminder?.on ? (reminderSnoozed(n.reminder) ? t("reminders ignored, again from {day}", {day: fmtDay(reminderSnoozed(n.reminder))})
+    : t("plug-in reminder from {time}", {time: n.reminder.first})) : "";
+  const ntf = n.url ? [t("to ntfy topic {topic}", {topic: esc(ntfTopic(n.url))}), rem].filter(Boolean).join(" · ") : t("off");
   morph(el, `<h2 class="card-h" id="settings-h">${t("Settings")}</h2><ul class="rows">
     ${row("car", t("Car"), esc(car))}
     ${row("tariff", t("Tariff"), tar)}
@@ -2752,10 +2769,41 @@ let ntfDraft = null, ntfSaved = "";
 const ntfDirty = () => ntfDraft && JSON.stringify(ntfDraft) !== ntfSaved;
 function openNotify() {
   const n = state.notify || {};
-  ntfDraft = {url: n.url || "", events: [...(n.events || NTF_EVENTS.map(e => e[0]))], healthcheck_url: n.healthcheck_url || ""};
+  ntfDraft = {url: n.url || "", events: [...(n.events || NTF_EVENTS.map(e => e[0]))], healthcheck_url: n.healthcheck_url || "",
+              reminder: {on: false, first: "22:00", every: 30, last: "23:30", snooze_until: "", ...(n.reminder || {})}};
   ntfSaved = JSON.stringify(ntfDraft);
   renderNotify();
   $("#ntf-dlg").showModal();
+}
+// The plug-in reminder's times, as the Pi works them out (Reminder.times in notify.py).
+function reminderTimes(r) {
+  const min = x => +x.slice(0, 2) * 60 + +x.slice(3);
+  const a = min(r.first), b = min(r.last) < a ? min(r.last) + 1440 : min(r.last), out = [a];
+  while (r.every && out.length < 12 && out[out.length - 1] + r.every <= b) out.push(out[out.length - 1] + r.every);
+  return out.map(m => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`);
+}
+const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+// Snoozed: reminders come back on the evening of snooze_until.
+const reminderSnoozed = r => r?.snooze_until && r.snooze_until > todayIso() ? r.snooze_until : null;
+const fmtDay = iso => new Date(iso + "T12:00").toLocaleDateString(locale(), {weekday: "short", day: "numeric", month: "numeric"});
+function reminderSection(d, n) {
+  const r = d.reminder, back = reminderSnoozed(n.reminder), times = reminderTimes(r);
+  return `<fieldset class="tar"><legend>${t("Remind me to plug the car in")}</legend>
+      <label class="switch"><input type="checkbox" role="switch" data-r="on" ${r.on ? "checked" : ""}> <span>${t("When no car is plugged in in the evening")}</span></label>
+      ${r.on ? `<div class="rem-grid">
+        <label class="f">${t("First")}<input type="time" data-r="first" value="${esc(r.first)}"></label>
+        <label class="f">${t("Then")}<select data-r="every">${[[0, t("only once")], [15, t("15 min later")], [30, t("30 min later")], [60, t("1 h later")]].map(([v, l]) =>
+          `<option value="${v}" ${+r.every === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+        ${r.every ? `<label class="f">${t("Last")}<input type="time" data-r="last" value="${esc(r.last)}"></label>` : ""}
+      </div>
+      <p class="hint">${t("At {times}, each time only if no car is plugged in.", {times: times.join(", ")})}${d.url ? "" : " " + t("Needs the ntfy address above.")}</p>` : ""}
+      ${n.reminder?.on ? `<div class="rem-snooze">${back
+        ? `<p class="hint" style="margin:0">${t("Ignored: reminders again from {day}.", {day: fmtDay(back)})}</p>
+           <button type="button" data-snooze="0">${t("Remind again from tonight")}</button>`
+        : `<p class="hint" style="margin:0">${t("Away, or the car is elsewhere? Ignore the reminders for:")}</p>
+           <div class="presets" role="group" aria-label="${t("Ignore the reminders for")}">${[1, 2, 3, 7].map(n =>
+             `<button type="button" class="chip" data-snooze="${n}">${n === 1 ? t("tonight") : tn(n, "day")}</button>`).join("")}</div>`}</div>` : ""}
+    </fieldset>`;
 }
 function randomTopic() {
   const a = new Uint8Array(12);
@@ -2776,6 +2824,7 @@ function renderNotify(error = "") {
     <fieldset class="tar"><legend>${t("Send a message when")}</legend>
       ${NTF_EVENTS.map(([key, label]) => `<label class="switch"><input type="checkbox" data-ev="${key}" ${d.events.includes(key) ? "checked" : ""}> <span>${t(label)}</span></label>`).join("")}
     </fieldset>
+    ${reminderSection(d, n)}
     <fieldset class="tar"><legend>${t("If the Pi itself goes down")}</legend>
       <p class="hint" style="margin-top:0">${t("A Pi that's down can't send anything, so an outside service watches it: create a free check at healthchecks.io (period 1 minute, grace 5 minutes), paste its ping address here, and have healthchecks.io alert you, for example to the same ntfy topic.")}</p>
       ${n.env_healthcheck ? `<p class="hint">${t("Set in {file} (HEALTHCHECK_URL), which wins over this field.", {file: `<code>${ENV_FILE}</code>`})}</p>` : ""}
@@ -2799,12 +2848,34 @@ $("#ntf-form").addEventListener("input", e => {
     d[el.dataset.n] = el.value.trim();
     if (el.dataset.n === "url") $("#ntf-form [data-test]").disabled = !d.url;
   } else if (el.dataset.ev) d.events = NTF_EVENTS.map(x => x[0]).filter(k => k === el.dataset.ev ? el.checked : d.events.includes(k));
+  else if (el.dataset.r) {
+    const k = el.dataset.r;
+    d.reminder[k] = k === "on" ? el.checked : k === "every" ? +el.value : el.value || d.reminder[k];
+    // the times and the hint follow at once; keep focus where it was
+    if (k === "on" || k === "every") { renderNotify(); $(`#ntf-form [data-r="${k}"]`)?.focus(); }
+    else { const h = $("#ntf-form .rem-grid + .hint"); if (h) h.firstChild.textContent = t("At {times}, each time only if no car is plugged in.", {times: reminderTimes(d.reminder).join(", ")}); }
+  }
   ntfMarkDirty();
 });
 $("#ntf-form").addEventListener("click", async e => {
   const b = e.target.closest("button");
   if (!b) return;
   if (b.dataset.cancel != null) return ntfClose();
+  if (b.dataset.snooze != null) {
+    const days = +b.dataset.snooze;
+    b.disabled = true;
+    try {
+      const {reminder} = (await api("/api/notify/snooze", {days})).result;
+      const until = reminder.snooze_until;
+      // applied at once on the Pi: the rest of the dialog's changes still wait for Save
+      state.notify.reminder = reminder;
+      ntfDraft.reminder.snooze_until = until;
+      const saved = JSON.parse(ntfSaved); saved.reminder.snooze_until = until; ntfSaved = JSON.stringify(saved);
+      toast(days ? t("Reminders ignored, again from {day}.", {day: fmtDay(until)}) : t("Reminders are back from tonight."));
+      renderNotify(); renderSettings();
+    } catch (err) { toast(t("Couldn't change it: {err}", {err: err.message}), {err: true}); b.disabled = false; }
+    return;
+  }
   if (b.dataset.random != null) { ntfDraft.url = randomTopic(); renderNotify(); return $("#ntf-form [data-test]").focus(); }
   if (b.dataset.test != null) {
     b.disabled = true;
