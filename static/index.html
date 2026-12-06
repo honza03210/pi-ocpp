@@ -956,6 +956,9 @@ const CS = {
   "Remove": "Odebrat", "Phones signed in with it lose access at once.": "Telefony přihlášené tímto účtem okamžitě ztratí přístup.",
   "Account {name} removed": "Účet {name} odebrán",
   "Locked out {ip} for 15 min after 10 wrong passwords (as “{user}”)": "Adresa {ip} zablokována na 15 min po 10 špatných heslech (jako „{user}“)",
+  "Most likely the battery is full, or the car waits for its own charging schedule. Since {time}.": "Nejspíš je baterie plná, nebo auto čeká na svůj vlastní plán nabíjení. Od {time}.",
+  "The car stopped taking power at {time}, before the goal.": "Auto přestalo brát proud v {time}, ještě před cílem.",
+  "Most likely the battery is full: the car decides that, not the charger.": "Nejspíš je baterie plná: o tom rozhoduje auto, ne nabíječka.",
   // live data, stopped sessions
   "Stopped before the goal": "Zastaveno před cílem",
   "The car is still plugged in, but the session has ended. Start charging to go on.": "Auto je pořád zapojené, ale nabíjení skončilo. Pokračujte tlačítkem Spustit nabíjení.",
@@ -1226,7 +1229,10 @@ function connectorStatus(c, k) {
   if (c.disabled) return {tone: "bad", head: t("Disabled"), sub: t("It won't charge until you enable it, even if the Pi dies.")};
   switch (k.status) {
     // brief: the same without the power, so screen readers hear a change of state, not of kW
-    case "Charging": return {tone: "run", head: m.power_w > 0 ? t("Charging at {kw}", {kw: fmtKW(m.power_w)}) : t("Charging"), brief: t("Charging")};
+    case "Charging":
+      if (carIdle(k)) return {tone: "ok", head: t("Car isn't taking power"),
+        sub: t("Most likely the battery is full, or the car waits for its own charging schedule. Since {time}.", {time: fmtClock(k.idle_since)})};
+      return {tone: "run", head: m.power_w > 0 ? t("Charging at {kw}", {kw: fmtKW(m.power_w)}) : t("Charging"), brief: t("Charging")};
     case "SuspendedEVSE":
       if (c.limit_a === 0 && c.pause_reason === "goal") return {tone: "ok", head: t("Goal reached")};
       if (c.limit_a === 0 && c.pause_reason === "tariff" && c.pause_until)
@@ -1236,7 +1242,9 @@ function connectorStatus(c, k) {
         // In the evening the night line below says what this means for the morning.
         : {tone: "warn", head: t("Paused by you"), sub: s && evening() ? "" : t("It won't charge until you resume.")};
       return {tone: "warn", head: t("Held back by the charger"), sub: t("The car is plugged in, but the charger isn't giving it power right now.")};
-    case "SuspendedEV": return {tone: "ok", head: t("Car isn't taking power"), sub: t("It's full, or waiting for its own charging schedule.")};
+    case "SuspendedEV": return {tone: "ok", head: t("Car isn't taking power"), sub: k.idle_since && k.session
+      ? t("Most likely the battery is full, or the car waits for its own charging schedule. Since {time}.", {time: fmtClock(k.idle_since)})
+      : t("It's full, or waiting for its own charging schedule.")};
     case "Preparing": return {tone: "ok", head: t("Plugged in, about to start"), sub: s ? "" : t("Waiting for a start: a card, the app, or Start charging below.")};
     // The session has ended. "Done" only if nothing is still owed: a pause stopped it
     // (the e-Vision ends the session to pause), or a goal isn't met yet.
@@ -2202,6 +2210,11 @@ function sparkline(samples, {big = false, maxW = 0} = {}) {
 
 // ---- the charging goal --------------------------------------------------------------
 const EFF = 0.9;           // of the energy from the wall, about this much ends up in the battery
+// The car takes no power though it may: the charger says so (SuspendedEV), or 3 minutes
+// at about 0 W while "Charging" (a car takes a moment to start drawing power).
+const IDLE_AFTER_MS = 3 * 60e3;
+const carIdle = k => !!(k?.session && k.idle_since &&
+  (k.status === "SuspendedEV" || Date.now() - Date.parse(k.idle_since) >= IDLE_AFTER_MS));
 const GOAL_PLUGGED = ["Preparing", "Charging", "SuspendedEV", "SuspendedEVSE", "Finishing"];
 const carPlugged = c => c.connectors.some(k => k.session || GOAL_PLUGGED.includes(k.status));
 const goalWatts = c => c.goal?.watts || (kwAt(c, c.limit_a > 0 ? c.limit_a : resumeAmps(c)) || 0) * 1000 || 230 * resumeAmps(c);
@@ -2223,6 +2236,8 @@ function goalOutlook(c) {
   const held = c.limit_a === 0 && c.pause_reason !== "tariff";
   if (held && !c.pause_until) return {waiting: "paused"};
   if (!c.connectors.some(k => k.session || GOAL_PLUGGED.includes(k.status))) return {waiting: "car"};
+  const idle = c.connectors.find(carIdle);
+  if (idle) return {waiting: "full", since: idle.idle_since};
   const start = held ? new Date(c.pause_until) : new Date(), anyTime = !!g.high_rate;
   const finish = finishAt(c, left / kw, start, {anyTime});
   const by = g.by ? new Date(g.by) : null;
@@ -2242,6 +2257,8 @@ function renderGoal(c) {
   if (g.reached) line = t("Reached at {time}.", {time: fmtClock(g.reached)});
   else if (o.waiting === "car") line = t("It starts counting when the car is plugged in.");
   else if (o.waiting === "paused") line = t("Paused: the goal waits until you resume.");
+  else if (o.waiting === "full") line = `<b>${t("The car stopped taking power at {time}, before the goal.", {time: fmtClock(o.since)})}</b> ` +
+    t("Most likely the battery is full: the car decides that, not the charger.");
   else if (o.waiting === "offline") { warn = true; line = t("The charger isn't responding, so there's no estimate. ") +
     (g.by ? `<b>${t("It may not be ready by {time}.", {time: fmtClock(g.by)})}</b>` : ""); }
   else if (o.waiting === "fault") { warn = true; line = `<b>${t("Not charging: the charger has a problem.")}</b>` +

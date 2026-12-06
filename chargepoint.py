@@ -310,6 +310,7 @@ class Charger(_ChargePoint):
         self.offline_reported = False             # the "offline" notification went out
         self._method: str | None = None           # "profile" or "rate", decided once per connection
         self._rate_stops: dict[int, float] = {}   # connector id -> monotonic time of our last stop
+        self.idle_since: dict[int, str] = {}      # connector id -> since when the car takes no power
 
     async def load(self) -> None:
         """Read the saved limit and the open sessions from the database. If the
@@ -892,6 +893,7 @@ class Charger(_ChargePoint):
         if self.pending_availability is not None and \
                 self.disabled == (self.pending_availability == "Inoperative"):
             self.pending_availability = None      # the scheduled change happened
+        self._track_idle(connector_id)
         if status in NO_POWER and connector_id in self.meter:
             self.meter[connector_id]["power_w"] = 0
             self.meter[connector_id].pop("current_a", None)
@@ -1009,11 +1011,28 @@ class Charger(_ChargePoint):
         for cid, tx in list(self.transactions.items()):
             if tx["transaction_id"] == transaction_id:
                 del self.transactions[cid]
+                self.idle_since.pop(cid, None)
                 self.meter.setdefault(cid, {})["power_w"] = 0
         log.info("%s: session %s stopped (%s)", self.id, transaction_id, reason)
         id_tag = kw.get("id_tag")
         extra = {"id_tag_info": {"status": self._tag_status(id_tag, timestamp)}} if id_tag else {}
         return call_result.StopTransaction(**extra)
+
+    IDLE_W = 100        # less than this while allowed to charge: the car isn't taking power
+
+    def _track_idle(self, connector_id: int) -> None:
+        """Note since when a car in a session takes no power though it may: it's full (or
+        waits for its own schedule). The charger may say so (SuspendedEV), or keep saying
+        Charging with about 0 W, as some do."""
+        status = self.connectors.get(connector_id, {}).get("status")
+        power = self.meter.get(connector_id, {}).get("power_w")
+        idle = connector_id in self.transactions and self.limit_a != 0 and (
+            status == "SuspendedEV" or (status == "Charging" and power is not None and power < self.IDLE_W))
+        if not idle:
+            self.idle_since.pop(connector_id, None)
+        elif connector_id not in self.idle_since:
+            self.idle_since[connector_id] = utcnow()
+            log.info("%s: the car on connector %s isn't taking power (%s, %s W)", self.id, connector_id, status, power)
 
     STOP_WAIT_S = 20.0
 
@@ -1027,7 +1046,9 @@ class Charger(_ChargePoint):
                 or self.connectors.get(connector_id, {}).get("status") != "Finishing":
             return
         m = self.meter.get(connector_id, {})
-        meter_stop = m.get("energy_wh") if m.get("energy_wh") is not None else tx.get("last_wh", tx["meter_start"])
+        last = (self.samples.get(transaction_id) or [[None, None, None]])[-1][2]
+        meter_stop = m.get("energy_wh") if m.get("energy_wh") is not None \
+            else tx["meter_start"] + last if last is not None else tx.get("last_wh", tx["meter_start"])
         log.warning("%s: connector %s is Finishing but no StopTransaction came for session %s; ending it",
                     self.id, connector_id, transaction_id)
         await self._session_stopped(transaction_id, meter_stop, m.get("energy_ts") or utcnow(), reason="Other")
@@ -1049,6 +1070,7 @@ class Charger(_ChargePoint):
             key = "sampled_value" if "sampled_value" in mv else "sampledValue"
             mv[key] = [sv for sv in mv[key] if isinstance(sv, dict) and isinstance(sv.get("value"), str)]
         self._apply_meter_values(connector_id, meter_value)
+        self._track_idle(connector_id)
         await self._learn_watts_per_amp(self.meter.get(connector_id, {}))
         await self._split_energy(connector_id)
         await self._sample(connector_id)
@@ -1745,6 +1767,7 @@ class Charger(_ChargePoint):
                 **self.connectors.get(cid, {"status": "Unknown"}),
                 "meter": meter,
                 "session": session,
+                "idle_since": self.idle_since.get(cid),
             })
         return {
             "id": self.id,

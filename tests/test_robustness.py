@@ -424,6 +424,55 @@ class LoginGuardTests(unittest.TestCase):
         self.assertEqual(client_ip(mock.Mock(remote="::1", headers={})), "::1")
 
 
+class CarFullTests(SimTestCase):
+    """A car that stops taking power (full): noted, whether the charger says SuspendedEV or
+    keeps saying Charging at 0 W."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        await self.start_server()
+        self.sim = await self.connect_sim()
+        await asyncio.sleep(0.3)
+        self.sim.box.status = "Charging"
+        await self.sim.call(call.StartTransaction(connector_id=1, id_tag="t", meter_start=0,
+                                                  timestamp=datetime.now(timezone.utc).isoformat()))
+        await self.status("Charging")
+
+    async def status(self, st):
+        await self.sim.call(call.StatusNotification(connector_id=1, error_code="NoError", status=st))
+
+    async def power(self, w):
+        await self.sim.call(call.MeterValues(connector_id=1, meter_value=[{
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "sampledValue": [{"measurand": "Power.Active.Import", "value": str(w), "unit": "W"}]}]))
+
+    def idle(self):
+        return self.charger.to_dict()["connectors"][0]["idle_since"]
+
+    async def test_charging_at_zero_watts_is_noted_and_cleared(self):
+        await self.power(2100)
+        self.assertIsNone(self.idle())
+        await self.power(0)
+        since = self.idle()
+        self.assertIsNotNone(since)
+        await self.power(20)
+        self.assertEqual(self.idle(), since)          # still idle: the time it started stays
+        await self.power(2100)
+        self.assertIsNone(self.idle())
+
+    async def test_suspended_ev_is_noted(self):
+        await self.status("SuspendedEV")
+        self.assertIsNotNone(self.idle())
+        await self.status("Charging")
+        self.assertIsNone(self.idle())                # no reading yet: not idle
+
+    async def test_not_while_paused_or_after_the_session(self):
+        await self.charger.set_limit(0)               # a pause takes power away, the car didn't refuse it
+        await self.status("SuspendedEVSE")
+        await self.status("SuspendedEV")
+        self.assertIsNone(self.idle())
+
+
 class BrowserOnOcppPortTests(SimTestCase):
     """http://charge.local/ hits an OCPP port (80): a browser is sent to the web page."""
 
