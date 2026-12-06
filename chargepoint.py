@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import random
+import re
 import sqlite3
 import sys
 import time
@@ -202,6 +203,19 @@ def parse_ts(value) -> datetime | None:
     return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
 
 
+def utc_iso(value) -> str | None:
+    """A charger's timestamp, with "+00:00" added if it has no zone (the e-Vision sends
+    "2026-12-06T10:22:40.830"): OCPP times are UTC, but a browser reads a time without a
+    zone as local time, an hour or two off in Czechia. None if unreadable."""
+    if parse_ts(value) is None:
+        return None
+    return value if value.endswith("Z") or re.search(r"[+-]\d\d:?\d\d$", value) else value + "+00:00"
+
+
+# A value missing after a key, as in the e-Vision's StopTransaction: "transactionId":,
+MISSING_VALUE = re.compile(r'("[A-Za-z_]\w*"\s*:\s*)(?=[,}\]])')
+
+
 def bool_value(current: str, want: bool) -> str:
     """The value meaning `want`, written the way the key already writes it
     (1/0, yes/no, Enabled/Disabled, ...)."""
@@ -390,7 +404,26 @@ class Charger(_ChargePoint):
         self._heard = time.monotonic()
         self.messages += 1
         self._log("rx", raw_msg)
-        await super().route_message(raw_msg)
+        await super().route_message(self._repair(raw_msg))
+
+    def _repair(self, raw_msg):
+        """The e-Vision (fw SW:A1B_2.9) sends "transactionId":, with nothing after the colon
+        in its StopTransaction: not JSON, so the stop was lost and the session stayed open.
+        A message that doesn't parse gets null for such a missing value; if it parses then,
+        it's handled (StopTransaction finds the session without its id)."""
+        text = raw_msg.decode(errors="replace") if isinstance(raw_msg, bytes) else raw_msg
+        try:
+            json.loads(text)
+            return raw_msg
+        except (TypeError, ValueError):
+            pass
+        fixed = MISSING_VALUE.sub(r"\1null", text)
+        try:
+            json.loads(fixed)
+        except ValueError:
+            return raw_msg              # really broken: the library answers with an error
+        log.warning("%s: repaired a message with a missing value: %s", self.id, text[:160])
+        return fixed
 
     async def _send(self, message):
         self._log("tx", message)
@@ -807,6 +840,8 @@ class Charger(_ChargePoint):
             self.meter[connector_id].pop("current_a", None)
         if status == "Available" and connector_id > 0 and self.goal is not None and self.goal.get("plugged"):
             spawn(self.clear_goal("ended: the car was unplugged"))
+        if status == "Finishing" and connector_id in self.transactions:
+            spawn(self._stop_not_received(connector_id, self.transactions[connector_id]["transaction_id"]))
         if status in ("Available", "Unavailable") and connector_id in self.transactions:
             # No transaction can be running on an idle connector: its StopTransaction
             # got lost (or is still queued on the charger; if it arrives later it
@@ -816,7 +851,7 @@ class Charger(_ChargePoint):
                         self.id, connector_id, status, tx["transaction_id"])
             try:
                 await self.store.close_session(self.id, tx["transaction_id"],
-                                               kw.get("timestamp") or utcnow(), "NoStopReceived")
+                                               utc_iso(kw.get("timestamp")) or utcnow(), "NoStopReceived")
             except sqlite3.Error as e:
                 log.error("%s: could not record that session %s ended: %s", self.id, tx["transaction_id"], e)
         return call_result.StatusNotification()
@@ -849,6 +884,7 @@ class Charger(_ChargePoint):
 
     @on("StartTransaction")
     async def on_start_transaction(self, connector_id, id_tag, meter_start, timestamp, **kw):
+        timestamp = utc_iso(timestamp) or utcnow()
         try:
             tx_id, repeat = await self.store.start_session(self.id, connector_id, id_tag, timestamp, meter_start)
         except sqlite3.Error as e:
@@ -868,8 +904,23 @@ class Charger(_ChargePoint):
         return call_result.StartTransaction(
             transaction_id=tx_id, id_tag_info={"status": self._tag_status(id_tag, timestamp)})
 
-    @on("StopTransaction")
-    async def on_stop_transaction(self, meter_stop, timestamp, transaction_id, **kw):
+    # Checked here, not by the schema: the e-Vision leaves the transactionId out (see _repair).
+    @on("StopTransaction", skip_schema_validation=True)
+    async def on_stop_transaction(self, meter_stop=None, timestamp=None, transaction_id=None, **kw):
+        if isinstance(meter_stop, bool) or not isinstance(meter_stop, (int, float)) or parse_ts(timestamp) is None:
+            raise TypeConstraintViolationError(description="StopTransaction needs meterStop and timestamp")
+        timestamp = utc_iso(timestamp)
+        if isinstance(transaction_id, bool) or not isinstance(transaction_id, int):
+            # No id: the one session that's open is the one that stopped.
+            if len(self.transactions) != 1:
+                log.warning("%s: StopTransaction without a session id, and %d sessions open: ignored",
+                            self.id, len(self.transactions))
+                return call_result.StopTransaction()
+            transaction_id = next(iter(self.transactions.values()))["transaction_id"]
+            log.info("%s: StopTransaction without a session id: taken as session %s", self.id, transaction_id)
+        return await self._session_stopped(transaction_id, meter_stop, timestamp, **kw)
+
+    async def _session_stopped(self, transaction_id, meter_stop, timestamp, **kw):
         reason = kw.get("reason") or "Local"
         conn, tx = next(((c, t) for c, t in self.transactions.items() if t["transaction_id"] == transaction_id),
                         (None, None))
@@ -906,6 +957,27 @@ class Charger(_ChargePoint):
         id_tag = kw.get("id_tag")
         extra = {"id_tag_info": {"status": self._tag_status(id_tag, timestamp)}} if id_tag else {}
         return call_result.StopTransaction(**extra)
+
+    STOP_WAIT_S = 20.0
+
+    async def _stop_not_received(self, connector_id: int, transaction_id: int) -> None:
+        """"Finishing" means the session has ended. If its StopTransaction doesn't come
+        (lost, or too broken to repair), end the session here with the last meter reading,
+        so the page stops showing it and a resumed pause can start a new one."""
+        await asyncio.sleep(self.STOP_WAIT_S)
+        tx = self.transactions.get(connector_id)
+        if tx is None or tx["transaction_id"] != transaction_id \
+                or self.connectors.get(connector_id, {}).get("status") != "Finishing":
+            return
+        m = self.meter.get(connector_id, {})
+        meter_stop = m.get("energy_wh") if m.get("energy_wh") is not None else tx.get("last_wh", tx["meter_start"])
+        log.warning("%s: connector %s is Finishing but no StopTransaction came for session %s; ending it",
+                    self.id, connector_id, transaction_id)
+        await self._session_stopped(transaction_id, meter_stop, m.get("energy_ts") or utcnow(), reason="Other")
+        # A pause stopped it and has ended since (resuming skipped this connector while
+        # the lost session still looked open): charge again.
+        if connector_id in self._rate_stops and self.limit_a != 0 and self.uses_rate:
+            await self._start_plugged()
 
     # The e-Vision sends "transactionId": null with readings outside a session (e.g. after
     # Refresh status), which the schema forbids; so this message is checked here instead.
@@ -1235,6 +1307,8 @@ class Charger(_ChargePoint):
                 voltage[full_phase or "total"] = value   # keep L1-N and L1-L2 apart
             elif measurand == "SoC" and live:
                 m["soc"] = value
+            elif measurand == "Temperature" and live:
+                m["temperature_c"] = value
         if not live:
             return got_energy
         if power_total is None and power_phases:

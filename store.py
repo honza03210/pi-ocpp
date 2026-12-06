@@ -67,6 +67,16 @@ MIGRATIONS = [
         detail     TEXT
     );
     """,
+    # 3 -> 4: session times from chargers that send no time zone (the e-Vision) are UTC;
+    # without "+00:00" a browser read them as local time.
+    """
+    UPDATE sessions SET start_ts = start_ts || '+00:00'
+     WHERE start_ts LIKE '____-__-__T%' AND start_ts NOT LIKE '%Z'
+       AND start_ts NOT LIKE '%+__:__' AND start_ts NOT LIKE '%T%-__:__';
+    UPDATE sessions SET stop_ts = stop_ts || '+00:00'
+     WHERE stop_ts LIKE '____-__-__T%' AND stop_ts NOT LIKE '%Z'
+       AND stop_ts NOT LIKE '%+__:__' AND stop_ts NOT LIKE '%T%-__:__';
+    """,
 ]
 
 # How long the extra history is kept (days).

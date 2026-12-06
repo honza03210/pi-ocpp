@@ -950,6 +950,16 @@ const CS = {
   "Save account": "Uložit účet", "Account {name} saved": "Účet {name} uložen", "Remove the account {name}?": "Odebrat účet {name}?",
   "Remove": "Odebrat", "Phones signed in with it lose access at once.": "Telefony přihlášené tímto účtem okamžitě ztratí přístup.",
   "Account {name} removed": "Účet {name} odebrán",
+  // live data, stopped sessions
+  "Stopped before the goal": "Zastaveno před cílem",
+  "The car is still plugged in, but the session has ended. Start charging to go on.": "Auto je pořád zapojené, ale nabíjení skončilo. Pokračujte tlačítkem Spustit nabíjení.",
+  "Live data": "Živá data", "voltage, current, meter, clock": "napětí, proud, elektroměr, čas",
+  "Voltage": "Napětí", "Current": "Proud", "Current offered": "Povolený proud", "Power": "Výkon",
+  "This session": "Toto nabíjení", "Meter reading": "Stav elektroměru", "Temperature": "Teplota",
+  "Charger's clock": "Čas nabíječky", "Last reading": "Poslední měření",
+  "{s} s ahead": "napřed o {s} s", "{s} s behind": "pozadu o {s} s",
+  "No readings from the charger yet.": "Nabíječka zatím nic nenaměřila.",
+  "The charger sends readings while it charges, about every half a minute.": "Nabíječka posílá měření během nabíjení, zhruba každou půlminutu.",
   // critique round 1
   "Remind me to plug the car in": "Připomenout zapojení auta", "When no car is plugged in in the evening": "Když večer není auto zapojené",
   "First": "Poprvé", "Then": "Opakovat", "Last": "Naposledy", "only once": "jen jednou", "15 min later": "po 15 min",
@@ -1042,7 +1052,7 @@ let logFor = null;              // charger id shown in the messages dialog
 const draftLimit = {};          // charger id -> {value, base}: a slider value picked but not set
 const editing = {};             // charger id -> "limit" | "pause": which editor is open
 const safetyOpen = {};          // charger id -> the user opened/closed the safety panel
-const openMore = new Set();
+const openMore = new Set(), openLive = new Set();
 const passesOpen = new Set();   // charger ids whose "checks pass" list is open
 const lastHead = {};            // charger id -> last announced status, for screen readers
 const stopping = {};            // "charger:connector" -> {at, tx}: a stop the charger accepted, not seen yet
@@ -1069,6 +1079,7 @@ const fmtKw = kw => num(kw >= 9.95 ? kw.toFixed(0) : kw.toFixed(1)) + "\u00a0kW"
 const fmtKW = w => w == null ? "–" : fmtKw(w / 1000);
 const fmtKWh = wh => wh == null ? "–" : num((wh / 1000).toFixed(2)) + "\u00a0kWh";
 // One time format everywhere: hours and minutes, no seconds (24-hour in Czech).
+const fmtClockS = x => x ? new Date(x).toLocaleTimeString(locale(), {hour: "numeric", minute: "2-digit", second: "2-digit"}) : "–";
 const fmtClock = x => x ? new Date(x).toLocaleTimeString(locale(), {hour: "numeric", minute: "2-digit"}) : "–";
 function fmtWhen(iso) {
   if (!iso) return "–";
@@ -1221,9 +1232,18 @@ function connectorStatus(c, k) {
       return {tone: "warn", head: t("Held back by the charger"), sub: t("The car is plugged in, but the charger isn't giving it power right now.")};
     case "SuspendedEV": return {tone: "ok", head: t("Car isn't taking power"), sub: t("It's full, or waiting for its own charging schedule.")};
     case "Preparing": return {tone: "ok", head: t("Plugged in, about to start"), sub: s ? "" : t("Waiting for a start: a card, the app, or Start charging below.")};
-    case "Finishing": return c.limit_a === 0 && c.pause_reason === "goal"
-      ? {tone: "ok", head: t("Goal reached")}
-      : {tone: "ok", head: t("Done, you can unplug")};
+    // The session has ended. "Done" only if nothing is still owed: a pause stopped it
+    // (the e-Vision ends the session to pause), or a goal isn't met yet.
+    case "Finishing":
+      if (c.limit_a === 0 && c.pause_reason === "goal") return {tone: "ok", head: t("Goal reached")};
+      if (c.limit_a === 0 && c.pause_reason === "tariff" && c.pause_until)
+        return {tone: "", head: t("Waiting for the low rate"), sub: t("It starts charging at {time}.", {time: fmtClock(c.pause_until)})};
+      if (c.limit_a === 0) return c.pause_until
+        ? {tone: "warn", head: t("Paused until {time}", {time: fmtClock(c.pause_until)})}
+        : {tone: "warn", head: t("Paused by you"), sub: t("It won't charge until you resume.")};
+      if (c.goal && !c.goal.reached) return {tone: "warn", head: t("Stopped before the goal"),
+        sub: t("The car is still plugged in, but the session has ended. Start charging to go on.")};
+      return {tone: "ok", head: t("Done, you can unplug")};
     case "Available": return {tone: "", head: t("Ready"), sub: c.limit_a === 0 && c.pause_reason === "tariff" && c.pause_until
       ? t("No car plugged in. When you plug in, it charges from {time}, at the low rate.", {time: fmtClock(c.pause_until)})
       : c.safety?.autostart === "yes"
@@ -1708,6 +1728,43 @@ function renderSafety(c) {
   </details>`;
 }
 
+const skewClock = skew => new Date(Date.now() + skew * 1000).toLocaleTimeString(locale(), {hour: "numeric", minute: "2-digit", second: "2-digit"});
+// The charger's clock ticks on between refreshes.
+setInterval(() => document.querySelectorAll("[data-skew]").forEach(el => { el.textContent = skewClock(+el.dataset.skew); }), 1000);
+// What the charger measures right now, and its own clock.
+function renderLive(c) {
+  const k = sessionConn(c), m = k?.meter || {}, s = k?.session, id = esc(c.id);
+  const unit = (x, u, d = 0) => num((+x).toFixed(d)) + "\u00a0" + u;
+  // "215 V", or per phase when more than one has a reading: "L1 230 · L2 231 · L3 229 V".
+  const phases = (o, u, d) => {
+    const e = Object.entries(o || {}).filter(([, v]) => typeof v === "number");
+    const live = e.filter(([, v]) => v > 0);
+    if (!e.length) return null;
+    if (live.length <= 1) return unit((live[0] || e[0])[1], u, d);
+    return live.map(([p, v]) => `${esc(p)}\u00a0${num(v.toFixed(d))}`).join(" · ") + "\u00a0" + u;
+  };
+  const clock = c.clock_skew != null && c.online
+    ? `<span data-skew="${c.clock_skew}">${skewClock(c.clock_skew)}</span>` +
+      (Math.abs(c.clock_skew) >= 5 ? ` <span class="muted">(${t(c.clock_skew > 0 ? "{s} s ahead" : "{s} s behind", {s: Math.round(Math.abs(c.clock_skew))})})</span>` : "")
+    : null;
+  const rows = [
+    [t("Voltage"), phases(m.voltage_v, "V", 0)],
+    [t("Current"), phases(m.current_a, "A", 1)],
+    [t("Current offered"), m.offered_a != null ? unit(m.offered_a, "A", 0) : null],
+    [t("Power"), m.power_w != null ? fmtKW(m.power_w) : null],
+    [t("This session"), s ? fmtKWh(s.energy_wh) : null],
+    [t("Meter reading"), m.energy_wh != null ? fmtKWh(m.energy_wh) : null],
+    [t("Temperature"), m.temperature_c != null ? unit(m.temperature_c, "°C", 0) : null],
+    [t("Charger's clock"), clock],
+    [t("Last reading"), m.updated ? fmtClockS(m.updated) : null],
+  ].filter(([, v]) => v != null);
+  return `<details class="section more" data-live="${id}" data-key="live" ${openLive.has(c.id) ? "open" : ""}>
+    <summary><span role="heading" aria-level="4">${t("Live data")}</span><span class="muted" style="font-weight:400;font-size:13px">${t("voltage, current, meter, clock")}</span>${chev}</summary>
+    ${rows.length ? `<dl class="kv">${rows.map(([l, v]) => `<dt>${l}</dt><dd>${v}</dd>`).join("")}</dl>` : `<p class="hint">${t("No readings from the charger yet.")}</p>`}
+    <p class="hint">${t("The charger sends readings while it charges, about every half a minute.")}</p>
+  </details>`;
+}
+
 function renderMore(c) {
   const dis = c.online ? "" : "disabled", id = esc(c.id);
   const availability = c.pending_disable
@@ -1772,6 +1829,7 @@ function renderCharger(c) {
     </div>
     ${c.connectors.map(k => renderConnector(c, k, many)).join("")}
     ${renderLimit(c)}
+    ${renderLive(c)}
     ${renderSafety(c)}
     ${renderMore(c)}
   </section>`;
@@ -1962,6 +2020,7 @@ box.addEventListener("click", e => {
   if (!summary) return;
   const d = summary.parentElement, willOpen = !d.open;
   if (d.dataset.more != null) willOpen ? openMore.add(d.dataset.more) : openMore.delete(d.dataset.more);
+  if (d.dataset.live != null) willOpen ? openLive.add(d.dataset.live) : openLive.delete(d.dataset.live);
   if (d.dataset.safety != null) safetyOpen[d.dataset.safety] = willOpen;
   if (d.dataset.passes != null) willOpen ? passesOpen.add(d.dataset.passes) : passesOpen.delete(d.dataset.passes);
 });

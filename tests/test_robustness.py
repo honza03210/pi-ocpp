@@ -292,6 +292,71 @@ class MultiConnectorTests(SimTestCase):
         self.assertEqual(self.charger.to_dict()["connectors"][0]["meter"]["power_w"], 5000)
 
 
+class EVisionStopTests(SimTestCase):
+    """The e-Vision's StopTransaction: "transactionId":, with no value, and times without a zone."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        await self.start_server()
+        self.sim = await self.connect_sim()
+
+    async def start(self) -> int:
+        await asyncio.sleep(0.3)            # the connection checks (triggered status) are done
+        self.sim.box.status = "Charging"    # a status the Pi asks for now won't end the session
+        res = await self.sim.call(call.StartTransaction(
+            connector_id=1, id_tag="FreeChargingIdTag", meter_start=0, timestamp="2026-12-06T10:22:40.830"))
+        return res.transaction_id
+
+    async def frame(self, text: str):
+        await self.sim._send(text)
+        return await self.sim._get_specific_response("raw-stop", 5)
+
+    async def test_the_start_time_without_a_zone_is_taken_as_utc(self):
+        await self.start()
+        self.assertEqual(self.charger.transactions[1]["start"], "2026-12-06T10:22:40.830+00:00")
+        rows = await self.cs.store.open_sessions(CID)
+        self.assertEqual(rows[0]["start_ts"], "2026-12-06T10:22:40.830+00:00")
+
+    async def test_a_stop_with_the_id_missing_still_ends_the_session(self):
+        tx = await self.start()
+        res = await self.frame('[2,"raw-stop","StopTransaction",{"idTag":"FreeChargingIdTag","meterStop":80,'
+                               '"reason":"Remote","transactionId":,"timestamp":"2026-12-06T10:25:17.474",'
+                               '"transactionData":[{"timestamp":"2026-12-06T10:25:17.474","sampledValue":'
+                               '[{"context":"Transaction.Begin","measurand":"Energy.Active.Import.Register","unit":"Wh","value":"0"}]}]}]')
+        self.assertEqual(type(res).__name__, "CallResult")
+        self.assertNotIn(1, self.charger.transactions)
+        row = self.cs.store.sync._db.execute("SELECT stop_ts, meter_stop, stop_reason FROM sessions WHERE id = ?", (tx,)).fetchone()
+        self.assertEqual(tuple(row), ("2026-12-06T10:25:17.474+00:00", 80, "Remote"))
+
+    async def test_a_really_broken_message_is_still_refused(self):
+        await self.start()
+        await self.sim._send('[2,"raw-stop","StopTransaction",{"meterStop":,,}]')
+        await asyncio.sleep(0.3)
+        self.assertIn(1, self.charger.transactions)
+        self.assertTrue(self.charger.online)
+
+    async def test_finishing_without_a_stop_ends_the_session(self):
+        self.charger.STOP_WAIT_S = 0.05
+        tx = await self.start()
+        # the status as the charger would report it, without the simulator moving on to Available
+        self.charger.connectors[1] = {"status": "Finishing", "error_code": "NoError"}
+        await self.charger._stop_not_received(1, tx)
+        self.assertNotIn(1, self.charger.transactions)
+        row = self.cs.store.sync._db.execute("SELECT stop_reason FROM sessions WHERE id = ?", (tx,)).fetchone()
+        self.assertEqual(row[0], "Other")
+
+    def test_old_sessions_get_a_zone(self):
+        db = sqlite3.connect(":memory:")
+        for m in MIGRATIONS[:3]:
+            db.executescript(m)
+        db.execute("INSERT INTO sessions (charger_id, connector_id, id_tag, start_ts, stop_ts, meter_start) VALUES "
+                   "('9', 1, 't', '2026-12-06T10:22:40.830', '2026-12-06T11:00:00Z', 0), "
+                   "('9', 1, 't', '2026-12-05T10:00:00+01:00', NULL, 0)")
+        db.executescript(MIGRATIONS[3])
+        self.assertEqual([tuple(r) for r in db.execute("SELECT start_ts, stop_ts FROM sessions ORDER BY id")],
+                         [("2026-12-06T10:22:40.830+00:00", "2026-12-06T11:00:00Z"), ("2026-12-05T10:00:00+01:00", None)])
+
+
 class BrowserOnOcppPortTests(SimTestCase):
     """http://charge.local/ hits an OCPP port (80): a browser is sent to the web page."""
 
