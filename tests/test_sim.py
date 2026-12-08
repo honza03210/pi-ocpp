@@ -27,6 +27,9 @@ from chargepoint import Charger, CommandError  # noqa: E402
 from sim_charger import HARDWARE_MAX_A, SimCharger, Wallbox, now  # noqa: E402
 from store import AsyncStore, Store  # noqa: E402
 
+# The real charger needs a few seconds between a current change and a start; tests don't.
+Charger.START_SETTLE_S = 0.05
+
 CID = "SIM1"
 REAL_CLOCK_SYNCED = chargepoint.clock_synced   # before the tests patch it
 

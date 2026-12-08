@@ -1670,20 +1670,52 @@ class Charger(_ChargePoint):
             if self.limit_a != 0 or connector_id not in self.transactions:
                 return                                  # resumed, or it stopped by itself
 
+    # The e-Vision doesn't answer a RemoteStart sent right after a ChargeRate change (every
+    # pause that ended at the start of the low rate failed so), but takes one a little
+    # later: wait a moment, and keep trying in the background before telling anyone.
+    START_SETTLE_S = 5.0
+    START_RETRY_S = (20.0, 60.0, 180.0, 600.0)
+
+    def _waits_for_start(self, cid: int) -> bool:
+        return (cid not in self.transactions and self.limit_a != 0
+                and self.connectors.get(cid, {}).get("status") in PLUGGED_IDLE)
+
     async def _start_plugged(self) -> str | None:
         """Start a session on each connector where a car waits without one."""
-        for cid in self.connector_ids():
-            status = self.connectors.get(cid, {}).get("status")
-            if cid in self.transactions or status not in PLUGGED_IDLE:
+        waiting = [cid for cid in self.connector_ids()
+                   if cid not in self.transactions and self.connectors.get(cid, {}).get("status") in PLUGGED_IDLE]
+        if not waiting:
+            return None
+        await asyncio.sleep(self.START_SETTLE_S)
+        for cid in waiting:
+            if cid in self.transactions or self.connectors.get(cid, {}).get("status") not in PLUGGED_IDLE:
                 continue
             try:
                 await self.remote_start(cid)
             except CommandError as e:
-                log.warning("%s: could not start charging again on connector %s: %s", self.id, cid, e)
-                self._notify("no_charge_start")
-                return "couldn't start charging again: unplug the car and plug it in"
+                log.warning("%s: could not start charging again on connector %s (%s); trying again", self.id, cid, e)
+                spawn(self._retry_start(cid))
+                continue
             log.info("%s: pause over: started a session on connector %s", self.id, cid)
         return None
+
+    async def _retry_start(self, cid: int) -> None:
+        for n, wait in enumerate(self.START_RETRY_S, 2):
+            await asyncio.sleep(wait)
+            if not self._waits_for_start(cid):
+                return                     # started after all (a late answer), unplugged, or paused again
+            if not self.online:
+                continue
+            try:
+                await self.remote_start(cid)
+            except CommandError as e:
+                log.warning("%s: start attempt %d on connector %s failed: %s", self.id, n, cid, e)
+                continue
+            log.info("%s: pause over: started a session on connector %s (attempt %d)", self.id, cid, n)
+            return
+        if self._waits_for_start(cid):
+            log.warning("%s: could not start charging again on connector %s", self.id, cid)
+            self._notify("no_charge_start")
 
     async def set_availability(self, operative: bool) -> str:
         kind = "Operative" if operative else "Inoperative"

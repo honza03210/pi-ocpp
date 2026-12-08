@@ -81,6 +81,52 @@ class ChargeRateTests(SimTestCase):
         await self.charger.set_limit(12)
         await eventually(lambda: self.charger.transactions and self.box.status == "Charging", what="charging again")
 
+    async def test_an_unanswered_start_after_the_pause_is_tried_again(self):
+        # the e-Vision doesn't answer a RemoteStart right after a ChargeRate change
+        from chargepoint import Charger, CommandError
+        await self.connect()
+        await self.charger.set_limit(12)
+        await self.charging()
+        await self.charger.set_limit(0)
+        await eventually(lambda: not self.charger.transactions, what="session stopped")
+        await self.car_waits()
+        self.charger.START_RETRY_S = (0.2, 0.2)
+        real, calls = Charger.remote_start, []
+
+        async def silent_first(cp, cid=1):
+            calls.append(cid)
+            if len(calls) == 1:
+                raise CommandError("charger did not answer in time")
+            return await real(cp, cid)
+        Charger.remote_start = silent_first
+        self.addCleanup(setattr, Charger, "remote_start", real)
+        notes = []
+        self.charger._notify = lambda kind, **kw: notes.append(kind)
+        await self.charger.set_limit(12)
+        await eventually(lambda: self.charger.transactions and self.box.status == "Charging", what="charging on the retry")
+        self.assertEqual(len(calls), 2)
+        self.assertNotIn("no_charge_start", notes)
+
+    async def test_the_owner_hears_when_every_start_fails(self):
+        from chargepoint import Charger, CommandError
+        await self.connect()
+        await self.charger.set_limit(12)
+        await self.charging()
+        await self.charger.set_limit(0)
+        await eventually(lambda: not self.charger.transactions, what="session stopped")
+        await self.car_waits()
+        self.charger.START_RETRY_S = (0.1, 0.1)
+
+        async def silent(cp, cid=1):
+            raise CommandError("charger did not answer in time")
+        real = Charger.remote_start
+        Charger.remote_start = silent
+        self.addCleanup(setattr, Charger, "remote_start", real)
+        notes = []
+        self.charger._notify = lambda kind, **kw: notes.append(kind)
+        await self.charger.set_limit(12)
+        await eventually(lambda: "no_charge_start" in notes, what="told after the last try")
+
     async def test_a_session_started_while_paused_is_stopped(self):
         await self.connect()
         await self.charger.set_limit(0)
