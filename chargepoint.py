@@ -899,6 +899,8 @@ class Charger(_ChargePoint):
             self.meter[connector_id].pop("current_a", None)
         if status == "Available" and connector_id > 0 and self.goal is not None and self.goal.get("plugged"):
             spawn(self.clear_goal("ended: the car was unplugged"))
+        if status == "Preparing" and connector_id > 0 and connector_id not in self.transactions:
+            spawn(self._start_on_plug(connector_id))
         if status == "Finishing" and connector_id in self.transactions:
             spawn(self._stop_not_received(connector_id, self.transactions[connector_id]["transaction_id"]))
         if status in ("Available", "Unavailable") and connector_id in self.transactions:
@@ -1698,6 +1700,25 @@ class Charger(_ChargePoint):
                 continue
             log.info("%s: pause over: started a session on connector %s", self.id, cid)
         return None
+
+    # A car plugged in while charging is allowed (no pause, not disabled): start it, as
+    # FreeCharging would. If FreeCharging is on, the charger has started by then itself.
+    # Only "Preparing" (just plugged in): after a Stop the connector stays "Finishing".
+    PLUG_START_S = 15.0
+
+    async def _start_on_plug(self, cid: int) -> None:
+        await asyncio.sleep(self.PLUG_START_S)
+        if not self.online or self.disabled or self.limit_a == 0 or cid in self.transactions \
+                or self.connectors.get(cid, {}).get("status") != "Preparing":
+            return
+        try:
+            await self.remote_start(cid)
+        except CommandError as e:
+            log.warning("%s: car plugged in, but starting on connector %s failed (%s); trying again", self.id, cid, e)
+            spawn(self._retry_start(cid))
+            return
+        log.info("%s: car plugged in: started a session on connector %s", self.id, cid)
+        self._log("--", f"car plugged in: started a session on connector {cid}")
 
     async def _retry_start(self, cid: int) -> None:
         for n, wait in enumerate(self.START_RETRY_S, 2):

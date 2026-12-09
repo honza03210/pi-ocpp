@@ -127,6 +127,21 @@ class ChargeRateTests(SimTestCase):
         await self.charger.set_limit(12)
         await eventually(lambda: "no_charge_start" in notes, what="told after the last try")
 
+    async def test_a_plugged_in_car_is_started(self):
+        # FreeCharging off: plugging in only makes the connector Preparing
+        await self.connect()
+        await self.box.set_status("Preparing")
+        await eventually(lambda: self.charger.transactions and self.box.status == "Charging", what="started on plug-in")
+
+    async def test_a_plugged_in_car_waits_during_a_pause(self):
+        await self.connect()
+        await self.charger.set_limit(0)
+        await self.box.set_status("Preparing")
+        await asyncio.sleep(0.4)
+        self.assertFalse(self.charger.transactions)
+        await self.charger.set_limit(12)                            # the pause ends: now it starts
+        await eventually(lambda: self.charger.transactions and self.box.status == "Charging", what="started after the pause")
+
     async def test_a_session_started_while_paused_is_stopped(self):
         await self.connect()
         await self.charger.set_limit(0)
