@@ -603,6 +603,15 @@ class CentralSystem:
         self._faults[key] = what
         spawn(self.notifier.event("fault", cid=cid, status=status, error=what))
 
+    async def forget_charger(self, cid: str) -> None:
+        """Remove an offline charger: off the page and the health check, its settings
+        deleted. If it connects again it starts fresh."""
+        self.chargers.pop(cid, None)
+        for key in [k for k in self._faults if k[0] == cid]:
+            del self._faults[key]
+        await self.store.forget_charger(cid, datetime.now(timezone.utc).isoformat())
+        log.info("charger %s removed", cid)
+
     async def _watch_offline(self, cp: Charger) -> None:
         """Report a charger that stays away; when it comes back, handle_charger says so."""
         left = (cp.offline_at + timedelta(seconds=notify_mod.OFFLINE_AFTER_S) - datetime.now(timezone.utc)).total_seconds()
@@ -1192,6 +1201,21 @@ def build_web_app(cs: CentralSystem) -> web.Application:
         cs.logins.forget(name)
         return ok(name)
 
+    async def delete_charger(request):
+        if request["user"] != cfg.ui_user:
+            return bad("only the main account can remove a charger", 403)
+        cid = request.match_info["cid"]
+        cp = cs.chargers.get(cid)
+        if cp is None:
+            return bad("unknown charger", 404)
+        if cp.online:
+            return bad("the charger is connected and would come back at once: remove it while it's offline", 409)
+        try:
+            await cs.forget_charger(cid)
+        except sqlite3.Error as e:
+            return bad(f"could not save: {e}", 500)
+        return ok(cid)
+
     async def delete_account(request):
         try:
             name = check_name((await body_of(request)).get("name"))
@@ -1294,6 +1318,7 @@ def build_web_app(cs: CentralSystem) -> web.Application:
     r.add_get("/api/activity", activity)
     r.add_get("/api/backup", backup)
     r.add_get("/api/chargers/{cid}/connections", connections)
+    r.add_post("/api/chargers/{cid}/delete", delete_charger)
     r.add_post("/api/tariff", save_tariff)
     r.add_post("/api/notify", save_notify)
     r.add_post("/api/notify/test", test_notify)

@@ -294,6 +294,18 @@ class Store:
         self._db.execute("DELETE FROM settings WHERE key = ?", (key,))
         self._db.commit()
 
+    # What the server keeps per charger, as "<name>:<charger id>".
+    CHARGER_SETTINGS = ("limit_a", "watts_per_amp", "resume_a", "pause_until", "pause_reason",
+                        "goal", "goal_last", "tariff_handled")
+
+    def forget_charger(self, charger_id: str, stop_ts: str) -> None:
+        """A removed charger: its settings go, the history stays (open sessions are closed)."""
+        self._db.executemany("DELETE FROM settings WHERE key = ?",
+                             [(f"{name}:{charger_id}",) for name in self.CHARGER_SETTINGS])
+        self._db.execute("UPDATE sessions SET stop_ts = ?, stop_reason = 'Other' "
+                         "WHERE charger_id = ? AND stop_ts IS NULL", (stop_ts, charger_id))
+        self._db.commit()
+
 
 class AsyncStore:
     """The Store, run on one worker thread: a commit waits for the SD card, and the

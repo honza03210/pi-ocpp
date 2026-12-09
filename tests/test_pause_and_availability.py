@@ -152,6 +152,24 @@ class ApiTests(SimTestCase):
                                    headers=self.auth)
         self.assertEqual(r.status, 400)
 
+    async def test_removing_a_charger(self):
+        charger = self.cs.chargers[CID]
+        await charger.set_limit(10)
+        self.assertEqual(await self.cs.store.get_setting(f"limit_a:{CID}"), "10")
+        url = f"/api/chargers/{CID}/delete"
+        self.assertEqual((await self.client.post(url, json={}, headers=self.auth)).status, 409)   # connected: it would be back
+        r = await self.client.post("/api/accounts", json={"name": "eva", "password": "long enough"}, headers=self.auth)
+        self.assertEqual(r.status, 200)
+        eva = {"Authorization": "Basic " + base64.b64encode(b"eva:long enough").decode()}
+        charger.online = False
+        self.assertEqual((await self.client.post(url, json={}, headers=eva)).status, 403)          # the main account only
+        self.assertEqual((await self.client.post(url, json={}, headers=self.auth)).status, 200)
+        self.assertNotIn(CID, self.cs.chargers)
+        self.assertIsNone(await self.cs.store.get_setting(f"limit_a:{CID}"))
+        state = await (await self.client.get("/api/state", headers=self.auth)).json()
+        self.assertEqual(state["chargers"], [])
+        self.assertEqual((await self.client.post(url, json={}, headers=self.auth)).status, 404)
+
     async def test_state_has_the_display_settings(self):
         r = await self.client.get("/api/state", headers=self.auth)
         self.assertEqual((await r.json())["display"], {"morning_hour": 6, "battery_kwh": 60, "car_name": ""})

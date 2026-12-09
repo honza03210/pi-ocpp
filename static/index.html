@@ -960,6 +960,12 @@ const CS = {
   "Locked out {ip} for 15 min after 10 different wrong passwords (as “{user}”)": "Adresa {ip} zablokována na 15 min po 10 různých špatných heslech (jako „{user}“)",
   "Most likely the battery is full, or the car waits for its own charging schedule. Since {time}.": "Nejspíš je baterie plná, nebo auto čeká na svůj vlastní plán nabíjení. Od {time}.",
   // critique round 4
+  "Remove|heading": "Odebrání", "Remove charger…": "Odebrat nabíječku…",
+  "Only an offline charger can be removed: a connected one would come back at once.": "Odebrat jde jen odpojenou nabíječku: připojená by se hned vrátila.",
+  "It disappears from this page and from the outage checks, and its limit, pause and goal are deleted. The charging history stays. If it connects again, it starts fresh.":
+    "Zmizí z této stránky i z hlídání výpadků a smaže se její limit, pauza a cíl. Historie nabíjení zůstane. Když se znovu připojí, začne načisto.",
+  "Remove charger {id}?": "Odebrat nabíječku {id}?", "Charger {id} removed": "Nabíječka {id} odebrána", "Couldn't remove the charger": "Nabíječku se nepodařilo odebrat",
+  "Its limit, pause and goal are deleted; the charging history stays. If it connects again, it starts fresh.": "Smaže se její limit, pauza a cíl, historie nabíjení zůstane. Když se znovu připojí, začne načisto.",
   "Most likely charged": "Nejspíš nabito", "Hour": "Hodina", "Minute": "Minuta",
   "The car hasn't taken power since {time}: it's full, or it waits for its own charging schedule.": "Auto si od {time} nebere proud: je plné, nebo čeká na svůj vlastní plán nabíjení.",
   "Not known if it'll be charged by {time}": "Nevíme, jestli bude do {time} nabito",
@@ -1872,6 +1878,12 @@ function renderMore(c) {
         : t("Stops all charging until you enable it again, even if the Pi dies. To hold charging off for a while, use Pause.")}</p>
       <div class="row">${availability}</div>
     </div>
+    ${state.me_main ? `<div class="group"><h4>${t("Remove|heading")}</h4>
+      <p class="hint" style="margin:0 0 8px">${c.online
+        ? t("Only an offline charger can be removed: a connected one would come back at once.")
+        : t("It disappears from this page and from the outage checks, and its limit, pause and goal are deleted. The charging history stays. If it connects again, it starts fresh.")}</p>
+      <div class="row"><button class="danger" data-act="delete-charger" data-cid="${id}" ${c.online ? "disabled" : ""}>${t("Remove charger…")}</button></div>
+    </div>` : ""}
     ${c.info.firmware ? `<p class="fw">${t("Firmware {fw}", {fw: esc(c.info.firmware)})}${c.info.serial ? t(" · Serial {s}", {s: esc(c.info.serial)}) : ""}</p>` : ""}
   </details>`;
 }
@@ -2202,6 +2214,10 @@ box.addEventListener("click", async e => {
     case "reset-soft":
       if (!await ask({title: t("Restart the charger?"), action: t("Restart|action"), text: t("A running session will be stopped.")})) return;
       return run(btn, {ok: t("The charger is restarting"), fail: t("Couldn't restart the charger")}, base + "/reset", {hard: false});
+    case "delete-charger":
+      if (!await ask({title: t("Remove charger {id}?", {id: cid}), action: t("Remove"), danger: true,
+          text: t("Its limit, pause and goal are deleted; the charging history stays. If it connects again, it starts fresh.")})) return;
+      return run(btn, {ok: t("Charger {id} removed", {id: cid}), fail: t("Couldn't remove the charger")}, base + "/delete", {});
     case "reset-hard":
       if (!await ask({title: t("Hard reset the charger?"), action: t("Hard reset"), danger: true,
           text: t("It's cut off and restarted at once, and a running session is stopped. Use this only if Restart doesn't help.")})) return;
