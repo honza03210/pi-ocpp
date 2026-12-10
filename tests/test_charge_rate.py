@@ -142,6 +142,68 @@ class ChargeRateTests(SimTestCase):
         await self.charger.set_limit(12)                            # the pause ends: now it starts
         await eventually(lambda: self.charger.transactions and self.box.status == "Charging", what="started after the pause")
 
+    # The e-Vision when the car stops drawing (its own charge limit): it goes Finishing,
+    # keeps the session without a StopTransaction, and refuses a start while it does.
+    async def car_done(self):
+        self.box.car_stays_plugged = True
+        self.box.energy_wh += 1000      # it charged a while (and the next start isn't a repeat of this one)
+        await self.box.set_status("Finishing")
+
+    def keep_open_fast(self):
+        from unittest import mock
+        from chargepoint import Charger
+        for name, value in (("STOP_WAIT_S", 0.05), ("KEEP_OPEN_S", (0.2,)), ("KEEP_OPEN_RETRY_S", (0.2, 0.2)),
+                            ("STALE_STOP_SETTLE_S", 1.0)):
+            p = mock.patch.object(Charger, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    async def test_a_session_is_opened_again_when_the_car_stops(self):
+        self.keep_open_fast()
+        await self.connect()
+        await self.charging()
+        old = self.box.tx_id
+        await self.car_done()
+        await eventually(lambda: self.box.tx_id not in (None, old) and self.box.status == "Charging",
+                         what="a new session after the charger let go of the old one")
+        rows = self.cs.store.sync._db.execute("SELECT stop_reason FROM sessions WHERE id = ?", (old,)).fetchone()
+        self.assertEqual(rows[0], "Remote")          # its real end came in after we asked
+        self.assertIn(1, self.charger.transactions)
+
+    async def test_no_new_session_after_a_stop(self):
+        self.keep_open_fast()
+        await self.connect()
+        await self.charging()
+        self.box.car_stays_plugged = True
+        await self.charger.remote_stop(1)
+        await eventually(lambda: self.box.status == "Finishing" and not self.charger.transactions, what="stopped")
+        await asyncio.sleep(0.6)
+        self.assertIsNone(self.box.tx_id)
+        await self.box.set_status("Available")       # unplugged: the next plug-in may be kept open again
+        self.assertNotIn(1, self.charger._user_stopped)
+
+    async def test_no_new_session_during_a_pause(self):
+        self.keep_open_fast()
+        await self.connect()
+        await self.charger.set_limit(0)
+        self.box.car_stays_plugged = True
+        await self.box.set_status("Finishing")
+        await asyncio.sleep(0.6)
+        self.assertIsNone(self.box.tx_id)
+
+    async def test_an_empty_opened_session_is_left_out_of_the_history(self):
+        self.keep_open_fast()
+        await self.connect()
+        await self.charging()
+        await self.car_done()
+        await eventually(lambda: self.charger.transactions.get(1, {}).get("keep_open"), what="opened")
+        opened = self.charger.transactions[1]["transaction_id"]
+        await self.box.set_status("SuspendedEV")      # the car takes nothing
+        await self.box.set_status("Finishing")
+        await eventually(lambda: self.cs.store.sync._db.execute(
+            "SELECT 1 FROM sessions WHERE id = ?", (opened,)).fetchone() is None, what="forgotten")
+        self.assertEqual(self.charger._plug_state(1)["empty"], 1)
+
     async def test_a_session_started_while_paused_is_stopped(self):
         await self.connect()
         await self.charger.set_limit(0)

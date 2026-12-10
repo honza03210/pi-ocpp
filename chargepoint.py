@@ -311,6 +311,9 @@ class Charger(_ChargePoint):
         self._method: str | None = None           # "profile" or "rate", decided once per connection
         self._rate_stops: dict[int, float] = {}   # connector id -> monotonic time of our last stop
         self.idle_since: dict[int, str] = {}      # connector id -> since when the car takes no power
+        self._user_stopped: set[int] = set()      # connectors where someone stopped the session (until unplugged)
+        self._stale_tx: dict[int, int] = {}       # connector id -> a session the charger may still hold (see _open_session)
+        self._plugged: dict[int, dict] = {}       # connector id -> keep-open state for this plug-in (see _keep_open)
 
     async def load(self) -> None:
         """Read the saved limit and the open sessions from the database. If the
@@ -903,6 +906,13 @@ class Charger(_ChargePoint):
             spawn(self._start_on_plug(connector_id))
         if status == "Finishing" and connector_id in self.transactions:
             spawn(self._stop_not_received(connector_id, self.transactions[connector_id]["transaction_id"]))
+        if status == "Finishing" and connector_id > 0:
+            self._schedule_keep_open(connector_id)
+        if status == "Available" and connector_id > 0:     # unplugged: the next plug-in starts afresh
+            self._user_stopped.discard(connector_id)
+            self._stale_tx.pop(connector_id, None)
+            st = self._plug_state(connector_id)
+            st["empty"], st["gen"] = 0, st["gen"] + 1
         if status in ("Available", "Unavailable") and connector_id in self.transactions:
             # No transaction can be running on an idle connector: its StopTransaction
             # got lost (or is still queued on the charger; if it arrives later it
@@ -956,6 +966,9 @@ class Charger(_ChargePoint):
         self.transactions[connector_id] = {
             "transaction_id": tx_id, "id_tag": id_tag, "start": timestamp, "meter_start": meter_start,
             "wh_low": 0, "wh_high": 0, "last_wh": meter_start}
+        self._user_stopped.discard(connector_id)
+        if time.monotonic() - self._plug_state(connector_id).get("opening", -1e9) < 60:
+            self.transactions[connector_id]["keep_open"] = True
         if repeat:
             log.info("%s: repeated StartTransaction for session %s; same id again", self.id, tx_id)
         else:
@@ -998,6 +1011,21 @@ class Charger(_ChargePoint):
         paused_by_us = time.monotonic() - self._rate_stops.get(conn, -1e9) < 120
         if tx is not None and not paused_by_us:      # a pause stopping it is not "finished"
             self._notify_finished(tx, meter_stop, timestamp)
+            if reason in self.USER_STOP_REASONS:
+                self._user_stopped.add(conn)
+        if tx is None:                               # a late StopTransaction, for one we ended here
+            for c, stale in list(self._stale_tx.items()):
+                if stale == transaction_id:          # the charger has let go of it now
+                    del self._stale_tx[c]
+        forget = False
+        if tx is not None and tx.get("keep_open"):
+            try:
+                wh = float(meter_stop) - float(tx["meter_start"])
+            except (TypeError, ValueError):
+                wh = 0.0
+            st = self._plug_state(conn)
+            st["empty"] = st["empty"] + 1 if wh < self.KEEP_OPEN_EMPTY_WH else 0
+            forget = wh < 50                         # nothing drawn: not worth a line in the history
         if self.tariff.auto and self._tariff_handled is not None:
             # "Charge now" was for this session: the next car waits for the cheap rate again.
             self._tariff_handled = None
@@ -1010,6 +1038,13 @@ class Charger(_ChargePoint):
         if not found:
             log.warning("%s: StopTransaction for session %s, which this charger doesn't have",
                         self.id, transaction_id)
+        elif forget:
+            log.info("%s: session %s, opened to keep power available, stayed empty; not kept in the history",
+                     self.id, transaction_id)
+            try:
+                await self.store.delete_session(self.id, transaction_id)
+            except sqlite3.Error as e:
+                log.warning("%s: could not remove empty session %s: %s", self.id, transaction_id, e)
         for cid, tx in list(self.transactions.items()):
             if tx["transaction_id"] == transaction_id:
                 del self.transactions[cid]
@@ -1074,6 +1109,7 @@ class Charger(_ChargePoint):
             else tx["meter_start"] + last if last is not None else tx.get("last_wh", tx["meter_start"])
         log.warning("%s: connector %s is Finishing but no StopTransaction came for session %s; ending it",
                     self.id, connector_id, transaction_id)
+        self._stale_tx[connector_id] = transaction_id   # the charger may still hold it: see _open_session
         await self._session_stopped(transaction_id, meter_stop, m.get("energy_ts") or utcnow(), reason="Other")
         # A pause stopped it and has ended since (resuming skipped this connector while
         # the lost session still looked open): charge again.
@@ -1464,10 +1500,12 @@ class Charger(_ChargePoint):
             id_tag=self.cfg.remote_id_tag, connector_id=connector_id))
         return self._expect(res)
 
-    async def remote_stop(self, connector_id: int = 1) -> str:
+    async def remote_stop(self, connector_id: int = 1, by_user: bool = True) -> str:
         tx = self.transactions.get(connector_id)
         if not tx:
             raise CommandError("no active session on this connector")
+        if by_user:
+            self._user_stopped.add(connector_id)     # don't open a new one while the car stays plugged in
         res = await self._request(call.RemoteStopTransaction(transaction_id=tx["transaction_id"]))
         return self._expect(res)
 
@@ -1650,7 +1688,7 @@ class Charger(_ChargePoint):
         self._rate_stops[connector_id] = time.monotonic()
         log.info("%s: paused: stopping the session on connector %s", self.id, connector_id)
         self._log("--", f"paused: stopping the session on connector {connector_id}")
-        await self.remote_stop(connector_id)
+        await self.remote_stop(connector_id, by_user=False)
 
     PAUSE_STOP_RETRY_S = 5.0
 
@@ -1693,7 +1731,7 @@ class Charger(_ChargePoint):
             if cid in self.transactions or self.connectors.get(cid, {}).get("status") not in PLUGGED_IDLE:
                 continue
             try:
-                await self.remote_start(cid)
+                await self._open_session(cid)
             except CommandError as e:
                 log.warning("%s: could not start charging again on connector %s (%s); trying again", self.id, cid, e)
                 spawn(self._retry_start(cid))
@@ -1728,7 +1766,7 @@ class Charger(_ChargePoint):
             if not self.online:
                 continue
             try:
-                await self.remote_start(cid)
+                await self._open_session(cid)
             except CommandError as e:
                 log.warning("%s: start attempt %d on connector %s failed: %s", self.id, n, cid, e)
                 continue
@@ -1737,6 +1775,77 @@ class Charger(_ChargePoint):
         if self._waits_for_start(cid):
             log.warning("%s: could not start charging again on connector %s", self.id, cid)
             self._notify("no_charge_start")
+
+    # -- keeping a session open while the car stays plugged in ------------------------
+    # The e-Vision ends the session ("Finishing") when the car stops drawing (it reached
+    # its own charge limit), and then gives no power until the car is unplugged: a car
+    # that wants to heat before departure gets nothing from the mains. So while charging
+    # is allowed and nobody stopped it, open a new session: it costs nothing while the
+    # car draws nothing. A session that stays empty and ends again makes the next wait
+    # longer; empty ones are left out of the history.
+    KEEP_OPEN_S = (30.0, 300.0, 900.0, 1800.0, 3600.0)   # by how many opened sessions stayed empty
+    KEEP_OPEN_RETRY_S = (60.0, 180.0, 600.0, 1800.0)     # after the charger refused
+    KEEP_OPEN_EMPTY_WH = 200
+    STALE_STOP_SETTLE_S = 10.0   # at most, for the old session's StopTransaction
+    # Someone ended it (at the charger, in its app, or Stop on the page): leave it ended.
+    USER_STOP_REASONS = {"Local", "Remote", "DeAuthorized", "EmergencyStop", "UnlockCommand"}
+
+    def _plug_state(self, cid: int) -> dict:
+        return self._plugged.setdefault(cid, {"empty": 0, "gen": 0})
+
+    def _schedule_keep_open(self, cid: int) -> None:
+        st = self._plug_state(cid)
+        st["gen"] += 1                       # a newer Finishing replaces a waiting attempt
+        spawn(self._keep_open(cid, st["gen"]))
+
+    def _may_keep_open(self, cid: int) -> bool:
+        return (self.online and not self.disabled and self.limit_a != 0
+                and cid not in self.transactions and cid not in self._user_stopped
+                and self.connectors.get(cid, {}).get("status") == "Finishing"
+                and time.monotonic() - self._rate_stops.get(cid, -1e9) >= 120)
+
+    async def _keep_open(self, cid: int, gen: int) -> None:
+        st = self._plug_state(cid)
+        first = self.KEEP_OPEN_S[min(st["empty"], len(self.KEEP_OPEN_S) - 1)]
+        for n, wait in enumerate((first, *self.KEEP_OPEN_RETRY_S), 1):
+            await asyncio.sleep(wait)
+            if st["gen"] != gen or not self._may_keep_open(cid):
+                return
+            try:
+                await self._open_session(cid)
+            except CommandError as e:
+                log.warning("%s: car still plugged in, but opening a session on connector %s failed (try %d): %s",
+                            self.id, cid, n, e)
+                self._log("--", f"car still plugged in: opening a session failed (try {n}): {e}")
+                continue
+            log.info("%s: car still plugged in: opened a session on connector %s, so it can draw power again",
+                     self.id, cid)
+            self._log("--", f"car still plugged in: opened a session on connector {cid}")
+            return
+        if st["gen"] == gen and self._may_keep_open(cid):
+            log.warning("%s: could not open a session on connector %s; the car gets power again once re-plugged",
+                        self.id, cid)
+
+    async def _open_session(self, cid: int) -> None:
+        """RemoteStart; but first end a session the charger may still hold (it went Finishing
+        and never sent its StopTransaction): the e-Vision refuses a start while it does."""
+        stale = self._stale_tx.get(cid)
+        if stale is not None:
+            try:
+                res = await self._request(call.RemoteStopTransaction(transaction_id=stale))
+                answer = getattr(res.status, "value", res.status)
+            except CommandError as e:
+                answer = str(e)
+            log.info("%s: asked the charger to end its old session %s on connector %s: %s", self.id, stale, cid, answer)
+            self._log("--", f"asked the charger to end its old session {stale}: {answer}")
+            end = time.monotonic() + self.STALE_STOP_SETTLE_S
+            while answer == "Accepted" and self._stale_tx.get(cid) == stale and time.monotonic() < end:
+                await asyncio.sleep(0.05)            # until its StopTransaction is in
+            await asyncio.sleep(min(1.0, self.STALE_STOP_SETTLE_S))
+            if cid in self.transactions or self.connectors.get(cid, {}).get("status") not in PLUGGED_IDLE:
+                return
+        self._plug_state(cid)["opening"] = time.monotonic()
+        await self.remote_start(cid)
 
     async def set_availability(self, operative: bool) -> str:
         kind = "Operative" if operative else "Inoperative"

@@ -765,6 +765,7 @@ class CentralSystem:
             # The profile on the charger is the one the old connection sent.
             cp.limit_a, cp.limit_expires, cp.lease_error = old.limit_a, old.limit_expires, old.lease_error
             cp.events.extend(old.events)
+            cp._user_stopped, cp._stale_tx, cp._plugged = old._user_stopped, old._stale_tx, old._plugged
             if old.online:
                 old.online = False
                 spawn(old._connection.close())

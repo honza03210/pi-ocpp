@@ -160,6 +160,12 @@ class Store:
             (stop_ts, reason, tx_id, charger_id))
         self._db.commit()
 
+    def delete_session(self, charger_id: str, tx_id: int) -> None:
+        """Forget a session (one the Pi opened only to keep power available, that stayed empty)."""
+        self._db.execute("DELETE FROM samples WHERE tx_id = ?", (tx_id,))
+        self._db.execute("DELETE FROM sessions WHERE id = ? AND charger_id = ?", (tx_id, charger_id))
+        self._db.commit()
+
     def save_split(self, tx_id: int, wh_low: float, wh_high: float,
                    cost: float | None = None, currency: str | None = None) -> None:
         """A session's energy in the cheap and the expensive hours (and, at its end, its cost)."""
@@ -327,6 +333,9 @@ class AsyncStore:
 
     async def close_session(self, *args) -> None:
         await self._run(self.sync.close_session, *args)
+
+    async def delete_session(self, *args) -> None:
+        await self._run(self.sync.delete_session, *args)
 
     async def save_split(self, *args) -> None:
         await self._run(self.sync.save_split, *args)
