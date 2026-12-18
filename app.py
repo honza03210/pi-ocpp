@@ -1199,7 +1199,10 @@ def build_web_app(cs: CentralSystem) -> web.Application:
             try:
                 result = await fn(cp, body)
             except CommandError as e:
-                return web.json_response({"ok": False, "error": str(e)}, status=502)
+                # The charger said no: not a gateway error, which a tunnel in front (Cloudflare)
+                # may replace with its own page, hiding what the charger answered.
+                refused = str(e).startswith("charger answered ")
+                return web.json_response({"ok": False, "error": str(e)}, status=409 if refused else 502)
             except (ValueError, TypeError, KeyError) as e:
                 return web.json_response({"ok": False, "error": f"bad request: {e}"}, status=400)
             return web.json_response({"ok": True, "result": result})

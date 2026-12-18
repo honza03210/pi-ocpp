@@ -22,6 +22,7 @@ from websockets.asyncio.client import connect
 
 from test_sim import CID, SimTestCase, eventually  # noqa: E402  (also sets up sys.path)
 
+import chargepoint  # noqa: E402
 from app import build_web_app, ensure_ui_password  # noqa: E402
 from chargepoint import Charger  # noqa: E402
 from sim_charger import Wallbox  # noqa: E402
@@ -211,6 +212,13 @@ class WebTests(SimTestCase):
         self.client.session.cookie_jar.clear()
         r = await self.client.get("/api/state", cookies={LOGIN_COOKIE: lukas})
         self.assertEqual(r.status, 401)
+
+    async def test_a_refusal_by_the_charger_is_not_a_gateway_error(self):
+        async def refuse(key, value):
+            raise chargepoint.CommandError("charger answered Rejected")
+        self.cs.chargers[CID].change_configuration = refuse
+        status, body = await self.post("config", {"key": "ChargeRate", "value": "0"})
+        self.assertEqual((status, body["error"]), (409, "charger answered Rejected"))
 
     async def test_booleans_must_be_booleans(self):
         status, body = await self.post("availability", {"operative": "false"})

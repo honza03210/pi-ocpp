@@ -21,7 +21,7 @@ serial 102606194357.
 | Key | Access | Value | Meaning |
 |---|---|---|---|
 | `ChargePointId` | read-write | `9` | Its id towards the Pi. |
-| `ChargeRate` | read-write | `16` | Current it gives the car, 6–16 A. The Pi limits through this; it has no end time. |
+| `ChargeRate` | read-write | `16` | Current it gives the car, 6–16 A. The Pi limits through this; it has no end time. `0` is refused (`Rejected`, tested 2026-12-18 while charging), so a pause has to stop the session. |
 | `ConnectionTimeOut` | read-write | `60` | Seconds it waits for a start after plug-in. |
 | `CsmsWebsocketUrl` | read-write | `ws://192.168.0.189:9000` | The Pi's OCPP address. |
 | `FreeCharging` | read-write | `true` | Charges on plug-in without a card (Plug & Charge). This is what makes it charge when the Pi is down. |
