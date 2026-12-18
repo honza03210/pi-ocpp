@@ -166,10 +166,51 @@ class WebTests(SimTestCase):
     async def test_security_headers_everywhere(self):
         for path, auth, status in (("/", self.auth, 200), ("/api/state", None, 401),
                                    ("/nope", self.auth, 404)):
+            self.client.session.cookie_jar.clear()                  # no login cookie from the one before
             r = await self.client.get(path, headers=auth or {})
             self.assertEqual(r.status, status, path)
             self.assertEqual(r.headers.get("X-Frame-Options"), "DENY", path)
             self.assertIn("frame-ancestors 'none'", r.headers.get("Content-Security-Policy", ""), path)
+
+    async def test_a_login_cookie_keeps_you_signed_in(self):
+        from app import LOGIN_COOKIE
+        r = await self.client.get("/api/state", headers=self.auth)
+        self.assertEqual(r.status, 200)
+        cookie = r.cookies[LOGIN_COOKIE]
+        self.assertTrue(cookie["httponly"])
+        self.assertEqual(cookie["samesite"], "Lax")
+        r = await self.client.get("/api/state")                      # no password: the cookie does it
+        self.assertEqual(r.status, 200)
+        self.assertNotIn(LOGIN_COOKIE, r.cookies)                     # still fresh: not sent again
+        r = await self.client.post(f"/api/chargers/{CID}/availability", json={"operative": True})
+        self.assertEqual(r.status, 200)
+        # forged or tampered with: refused
+        name, issued, fp, mac = cookie.value.split(".")
+        for bad in (f"{name}.{int(issued) + 1}.{fp}.{mac}", "x", f"{name}.{issued}.{fp}.{'0' * 64}"):
+            self.client.session.cookie_jar.clear()
+            r = await self.client.get("/api/state", cookies={LOGIN_COOKIE: bad})
+            self.assertEqual(r.status, 401, bad)
+
+    async def test_a_changed_password_or_removed_account_ends_the_cookie(self):
+        from app import LOGIN_COOKIE
+        r = await self.client.post("/api/accounts", json={"name": "lukas", "password": "first-password"}, headers=self.auth)
+        self.assertEqual(r.status, 200)
+        self.client.session.cookie_jar.clear()
+        r = await self.client.get("/api/state", headers=basic_auth("lukas", "first-password"))
+        lukas = r.cookies[LOGIN_COOKIE].value
+        self.client.session.cookie_jar.clear()
+        r = await self.client.get("/api/state", cookies={LOGIN_COOKIE: lukas})
+        self.assertEqual(r.status, 200)
+        await self.client.post("/api/accounts", json={"name": "lukas", "password": "second-password"}, headers=self.auth)
+        self.client.session.cookie_jar.clear()
+        r = await self.client.get("/api/state", cookies={LOGIN_COOKIE: lukas})
+        self.assertEqual(r.status, 401)
+        r = await self.client.get("/api/state", headers=basic_auth("lukas", "second-password"))
+        lukas = r.cookies[LOGIN_COOKIE].value
+        await self.client.post("/api/accounts/delete", json={"name": "lukas"}, headers=self.auth)
+        self.client.session.cookie_jar.clear()
+        r = await self.client.get("/api/state", cookies={LOGIN_COOKIE: lukas})
+        self.assertEqual(r.status, 401)
 
     async def test_booleans_must_be_booleans(self):
         status, body = await self.post("availability", {"operative": "false"})

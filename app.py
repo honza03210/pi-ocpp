@@ -833,8 +833,70 @@ PUBLIC_FILES = {
 }
 
 
+# After a login the browser gets a signed cookie, so the page (and a home-screen app,
+# which forgets the login when it closes) doesn't ask again. It names the account and
+# carries a fingerprint of its password: a changed password or a removed account ends it.
+LOGIN_COOKIE = "charger_login"
+LOGIN_COOKIE_DAYS = 400         # the most browsers keep a cookie
+LOGIN_COOKIE_RENEW_DAYS = 30    # older than this: sent again with a fresh date
+COOKIE_SECRET_KEY = "login_cookie_secret"
+
+
+class LoginCookies:
+    def __init__(self, cs: CentralSystem):
+        self.cs = cs
+        self._secret: bytes | None = None
+
+    async def secret(self) -> bytes:
+        if self._secret is None:
+            saved = await self.cs.store.get_setting(COOKIE_SECRET_KEY)
+            if not saved:
+                saved = secrets.token_hex(32)
+                await self.cs.store.set_setting(COOKIE_SECRET_KEY, saved)
+            self._secret = bytes.fromhex(saved)
+        return self._secret
+
+    async def fingerprint(self, name: str) -> str | None:
+        """Changes with the account's password; None if there's no such account."""
+        cfg = self.cs.cfg
+        if name == cfg.ui_user:
+            material = cfg.ui_password.encode()
+        else:
+            row = await self.cs.store.get_user(name)
+            if row is None:
+                return None
+            material = bytes(row["hash"])
+        return hmac.new(await self.secret(), b"fp\0" + material, hashlib.sha256).hexdigest()[:16]
+
+    async def _mac(self, name: str, issued: int, fp: str) -> str:
+        return hmac.new(await self.secret(), f"{name}\0{issued}\0{fp}".encode(), hashlib.sha256).hexdigest()
+
+    async def make(self, name: str) -> str | None:
+        fp = await self.fingerprint(name)
+        if fp is None:
+            return None
+        issued = int(time.time())
+        return f"{base64.urlsafe_b64encode(name.encode()).decode()}.{issued}.{fp}.{await self._mac(name, issued, fp)}"
+
+    async def check(self, value: str | None) -> tuple[str, int] | None:
+        """(account, issued) for a valid cookie, else None."""
+        try:
+            b64, issued, fp, mac = (value or "").split(".")
+            name, issued = base64.urlsafe_b64decode(b64.encode()).decode(), int(issued)
+        except (ValueError, UnicodeDecodeError):
+            return None
+        if not hmac.compare_digest(mac, await self._mac(name, issued, fp)):
+            return None
+        if not 0 <= time.time() - issued < LOGIN_COOKIE_DAYS * 86400:
+            return None
+        if not hmac.compare_digest(fp, await self.fingerprint(name) or ""):
+            return None                     # password changed or account removed
+        return name, issued
+
+
 def build_web_app(cs: CentralSystem) -> web.Application:
     cfg = cs.cfg
+    cookies = LoginCookies(cs)
 
     @web.middleware
     async def security_headers(request, handler):
@@ -862,7 +924,18 @@ def build_web_app(cs: CentralSystem) -> web.Application:
                                 text=f"Too many wrong passwords. Try again in {minutes} min.\n"
                                      f"Příliš mnoho špatných hesel. Zkuste to znovu za {minutes} min.\n")
         creds = parse_basic(request.headers.get("Authorization"))
-        user = await login(creds)
+        remembered = None
+        if LOGIN_COOKIE in request.cookies:
+            try:
+                remembered = await cookies.check(request.cookies[LOGIN_COOKIE])
+            except sqlite3.Error as e:
+                log.error("could not check the login cookie: %s", e)
+        if creds is not None:                           # a password sent wins over the cookie
+            user = await login(creds)
+            if remembered and remembered[0] != user:
+                remembered = None
+        else:
+            user = remembered[0] if remembered else None
         if user is None:
             if creds is not None:                       # no login at all is the browser asking first
                 # Only a digest is kept, never the password tried.
@@ -880,6 +953,15 @@ def build_web_app(cs: CentralSystem) -> web.Application:
             return web.json_response({"ok": False, "error": "POST must be application/json"}, status=415)
         request["user"] = user
         response = await handler(request)
+        if remembered is None or time.time() - remembered[1] > LOGIN_COOKIE_RENEW_DAYS * 86400:
+            try:
+                value = await cookies.make(user)
+            except sqlite3.Error as e:
+                log.error("could not make a login cookie: %s", e)
+                value = None
+            if value and not response.prepared:
+                response.set_cookie(LOGIN_COOKIE, value, max_age=LOGIN_COOKIE_DAYS * 86400, path="/",
+                                    httponly=True, samesite="Lax", secure=request.secure or None)
         if request.method == "POST" and response.status < 400 and request.path not in UNLOGGED \
                 and not request.path.endswith("/config/probe"):         # read-only: not a change
             await log_activity(request, user)
